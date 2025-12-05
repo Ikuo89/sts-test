@@ -1,9 +1,6 @@
 import os
-import threading
-import time
 
 import requests
-from azure.identity import DefaultAzureCredential
 from dotenv import load_dotenv
 
 from flask import Flask, jsonify, request
@@ -31,46 +28,7 @@ session_config = {
 
 # Get configuration from environment variables
 azure_resource = os.getenv("AZURE_RESOURCE")  # e.g., 'your-azure-resource'
-azure_api_key = os.getenv("AZURE_OPENAI_API_KEY")  # Optional: API key for authentication
-resource_scope = "https://cognitiveservices.azure.com/.default"
-
-# Token caching variables
-cached_token = None
-token_expiry = 0
-token_lock = threading.Lock()
-
-
-def get_bearer_token(resource_scope: str) -> str:
-    """Get a bearer token using DefaultAzureCredential or API key with caching."""
-    global cached_token, token_expiry
-
-    # If API key is provided, use it directly (no caching needed)
-    if azure_api_key:
-        return azure_api_key
-
-    # Otherwise, use DefaultAzureCredential
-    current_time = time.time()
-
-    # Check if we have a valid cached token (with 5 minute buffer before expiry)
-    with token_lock:
-        if cached_token and current_time < (token_expiry - 300):
-            return cached_token
-
-    # Get a new token
-    try:
-        credential = DefaultAzureCredential()
-        token = credential.get_token(resource_scope)
-
-        with token_lock:
-            cached_token = token.token
-            token_expiry = token.expires_on
-
-        print(f"Acquired new bearer token, expires at: {time.ctime(token_expiry)}")
-        return cached_token
-
-    except Exception as e:
-        print(f"Error acquiring token: {e}")
-        raise
+azure_api_key = os.getenv("AZURE_OPENAI_API_KEY")  # Required: API key for authentication (Teams認証を避けるため)
 
 
 @app.route("/token", methods=["POST"])
@@ -80,8 +38,11 @@ def get_token():
         if not azure_resource:
             return jsonify({"error": "AZURE_RESOURCE environment variable is not set"}), 500
 
-        # Get bearer token
-        bearer_token = get_bearer_token(resource_scope)
+        # APIキーを必須とする（Teams関連の認証を避けるため）
+        if not azure_api_key:
+            return jsonify({
+                "error": "AZURE_OPENAI_API_KEY environment variable is not set. API key is required to avoid Teams authentication."
+            }), 500
 
         # Get custom session config from request if provided
         # Use get_json with silent=True to avoid exception when body is empty
@@ -91,11 +52,8 @@ def get_token():
         # Request ephemeral token from Azure OpenAI
         url = f"https://{azure_resource}.openai.azure.com/openai/v1/realtime/client_secrets"
 
-        # Use API key header if API key is provided, otherwise use Bearer token
-        if azure_api_key:
-            headers = {"api-key": azure_api_key, "Content-Type": "application/json"}
-        else:
-            headers = {"Authorization": f"Bearer {bearer_token}", "Content-Type": "application/json"}
+        # APIキーのみを使用
+        headers = {"api-key": azure_api_key, "Content-Type": "application/json"}
 
         print(f"Requesting token from: {url}")
         print(f"Config: {config}")
@@ -179,6 +137,45 @@ def get_token():
         return jsonify(error_detail), 500
 
 
+@app.route("/websocket-url", methods=["POST"])
+def get_websocket_url():
+    """Get WebSocket URL for Realtime API."""
+    try:
+        if not azure_resource:
+            return jsonify({"error": "AZURE_RESOURCE environment variable is not set"}), 500
+
+        model_deployment = os.getenv("MODEL_DEPLOYMENT_NAME")
+        if not model_deployment:
+            return jsonify({"error": "MODEL_DEPLOYMENT_NAME environment variable is not set"}), 500
+
+        # APIキーを必須とする（Teams関連の認証を避けるため）
+        if not azure_api_key:
+            return jsonify({
+                "error": "AZURE_OPENAI_API_KEY environment variable is not set. API key is required for WebSocket connections to avoid Teams authentication."
+            }), 500
+
+        # Build WebSocket URL
+        # GA version: wss://{resource}.openai.azure.com/openai/v1/realtime?model={deployment-name}
+        websocket_url = f"wss://{azure_resource}.openai.azure.com/openai/v1/realtime?model={model_deployment}"
+
+        # APIキーのみを使用（Bearer tokenは使用しない）
+        auth_info = {
+            "api_key": azure_api_key
+        }
+
+        return jsonify({
+            "websocket_url": websocket_url,
+            "auth": auth_info
+        })
+
+    except Exception as e:
+        error_msg = f"Unexpected error: {e!s}"
+        print(error_msg)
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": error_msg, "type": "unexpected_error"}), 500
+
+
 @app.route("/health", methods=["GET"])
 def health():
     """Health check endpoint."""
@@ -191,4 +188,5 @@ if __name__ == "__main__":
     port = int(os.getenv("PORT", 5001))  # デフォルトを5001に変更(macOSのAirPlayと競合を避けるため)
     host = os.getenv("HOST", "0.0.0.0")  # Dockerコンテナ内で動作するため0.0.0.0にバインド
     print(f"Starting server on http://{host}:{port}")
-    app.run(debug=True, host=host, port=port)
+    # Hot reloadを有効化: use_reloader=Trueでファイル変更を自動検出
+    app.run(debug=True, host=host, port=port, use_reloader=True, use_debugger=True)

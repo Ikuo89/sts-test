@@ -1,9 +1,10 @@
 <!DOCTYPE html>
 <html lang="ja">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GPT Realtime API - WebRTC Demo</title>
+    <title>GPT Realtime API - WebSocket Demo</title>
     <style>
         body {
             font-family: Arial, sans-serif;
@@ -12,16 +13,19 @@
             padding: 20px;
             background-color: #f5f5f5;
         }
+
         .container {
             background: white;
             padding: 20px;
             border-radius: 8px;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
             margin-bottom: 20px;
         }
+
         h1 {
             color: #333;
         }
+
         button {
             background-color: #0078d4;
             color: white;
@@ -32,13 +36,33 @@
             font-size: 16px;
             margin: 5px;
         }
+
         button:hover {
             background-color: #005a9e;
         }
+
         button:disabled {
             background-color: #ccc;
             cursor: not-allowed;
         }
+
+        button.recording {
+            background-color: #d32f2f;
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.7;
+            }
+        }
+
         #logContainer {
             background-color: #f9f9f9;
             border: 1px solid #ddd;
@@ -50,30 +74,36 @@
             font-size: 12px;
             line-height: 1.6;
         }
+
         #logContainer p {
             margin: 5px 0;
             padding: 2px 0;
         }
+
         .status {
             padding: 10px;
             margin: 10px 0;
             border-radius: 4px;
         }
+
         .status.success {
             background-color: #d4edda;
             color: #155724;
             border: 1px solid #c3e6cb;
         }
+
         .status.error {
             background-color: #f8d7da;
             color: #721c24;
             border: 1px solid #f5c6cb;
         }
+
         .status.info {
             background-color: #d1ecf1;
             color: #0c5460;
             border: 1px solid #bee5eb;
         }
+
         input[type="text"] {
             width: 100%;
             padding: 10px;
@@ -82,24 +112,91 @@
             font-size: 14px;
             margin: 10px 0;
         }
+
+        audio {
+            width: 100%;
+            margin: 10px 0;
+        }
     </style>
 </head>
+
 <body>
     <div class="container">
-        <h1>GPT Realtime API - WebRTC Demo</h1>
+        <h1>GPT Realtime API - WebSocket Demo</h1>
         <div id="statusContainer"></div>
-        
+
         <div>
             <button id="startButton" onclick="startSession()">セッション開始</button>
             <button id="stopButton" onclick="stopSession()" disabled>セッション終了</button>
+            <button id="cancelButton" onclick="cancelResponse()" disabled
+                style="background-color: #dc3545;">応答を停止</button>
+            <button id="testMicButton" onclick="testMicrophone()" style="background-color: #28a745;">マイクテスト</button>
         </div>
-        
+
         <div style="margin-top: 20px;">
-            <label for="messageInput">テキストメッセージ:</label>
-            <input type="text" id="messageInput" placeholder="メッセージを入力..." />
-            <button onclick="sendTextMessage()">送信</button>
+            <h3>初期メッセージ設定:</h3>
+            <input type="text" id="initialMessageInput" placeholder="セッション開始時に自動的に話させるメッセージ（空欄の場合は話さない）"
+                style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px;">
+            <div style="font-size: 12px; color: #666; margin-top: 5px;">
+                例: 「こんにちは、何かお手伝いできることはありますか？」
+            </div>
         </div>
-        
+
+        <div style="margin-top: 20px;">
+            <h3>システムプロンプト設定:</h3>
+            <textarea id="systemPromptInput" placeholder="アシスタントの行動指針を設定（会話中でも変更可能）"
+                style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px; min-height: 80px; font-family: Arial, sans-serif;">You are a helpful assistant.</textarea>
+            <div style="margin-top: 10px;">
+                <button id="updatePromptButton" onclick="updateSystemPrompt()" disabled
+                    style="background-color: #17a2b8;">システムプロンプトを更新</button>
+            </div>
+            <div style="font-size: 12px; color: #666; margin-top: 5px;">
+                例: 「あなたは親切なアシスタントです。簡潔に答えてください。」<br>
+                会話中に変更すると、その後の応答から新しい設定が適用されます。
+            </div>
+        </div>
+
+        <div style="margin-top: 20px;">
+            <h3>マイク状態:</h3>
+            <div id="micStatusContainer"
+                style="padding: 15px; background-color: #f0f0f0; border-radius: 8px; margin-bottom: 10px;">
+                <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px;">
+                    <div id="micIndicator"
+                        style="width: 20px; height: 20px; border-radius: 50%; background-color: #ccc;"></div>
+                    <span id="micStatusText">マイク待機中</span>
+                </div>
+                <div style="margin-top: 10px; margin-bottom: 10px;">
+                    <div style="font-size: 12px; color: #666; margin-bottom: 5px;">
+                        マイク名: <span id="micName" style="font-weight: bold; color: #333;">-</span>
+                    </div>
+                    <div style="font-size: 12px; color: #666; margin-bottom: 5px;">
+                        入力ボリューム: <span id="inputVolumeText" style="font-weight: bold; color: #333;">0%</span>
+                    </div>
+                    <div id="audioLevelBar"
+                        style="width: 100%; height: 12px; background-color: #ddd; border-radius: 4px; margin-top: 5px; overflow: hidden; position: relative;">
+                        <div id="audioLevelFill"
+                            style="height: 100%; width: 0%; background-color: #4CAF50; transition: width 0.1s;"></div>
+                        <div id="audioLevelPeak"
+                            style="position: absolute; top: 0; width: 2px; height: 100%; background-color: #F44336; left: 0%; transition: left 0.05s;">
+                        </div>
+                    </div>
+                    <div style="font-size: 11px; color: #999; margin-top: 5px;">
+                        送信データ: <span id="audioDataInfo" style="color: #666;">-</span>
+                    </div>
+                </div>
+            </div>
+            <div id="transcriptionContainer"
+                style="padding: 15px; background-color: #e3f2fd; border-radius: 8px; margin-top: 10px; min-height: 50px;">
+                <div style="font-size: 12px; color: #666; margin-bottom: 5px;">音声認識結果:</div>
+                <div id="transcriptionText" style="font-size: 16px; color: #1976d2; font-weight: bold;">-</div>
+            </div>
+        </div>
+
+        <div style="margin-top: 20px;">
+            <h3>受信オーディオ:</h3>
+            <audio id="audioOutput" controls></audio>
+        </div>
+
         <div style="margin-top: 20px;">
             <h3>ログ:</h3>
             <div id="logContainer"></div>
@@ -107,9 +204,122 @@
     </div>
 
     <script>
-        let peerConnection = null;
-        let dataChannel = null;
-        let audioElement = null;
+        let websocket = null;
+        let audioContext = null;
+        let mediaStream = null;
+        let audioWorkletNode = null;
+        let audioProcessor = null;
+        let dummyGainNode = null;
+        let isRecording = false;
+        let sessionId = null;
+        let analyserNode = null;
+        let animationFrameId = null;
+        let audioInputLevel = 0;
+        let audioPeakLevel = 0;
+        let audioDataCount = 0;
+        let lastAudioDataTime = 0;
+        let currentResponseId = null; // 進行中のレスポンスIDを追跡
+
+        // Test microphone on page load
+        window.addEventListener('DOMContentLoaded', () => {
+            checkMicrophoneAvailability();
+        });
+
+        async function checkMicrophoneAvailability() {
+            logMessage("🔍 マイクの可用性を確認しています...");
+
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                logMessage("❌ このブラウザはマイクアクセスをサポートしていません");
+                updateStatus("このブラウザはマイクアクセスをサポートしていません", "error");
+                return;
+            }
+
+            try {
+                const devices = await navigator.mediaDevices.enumerateDevices();
+                const audioInputs = devices.filter(device => device.kind === 'audioinput');
+
+                if (audioInputs.length > 0) {
+                    logMessage(`✅ ${audioInputs.length}個のマイクデバイスが検出されました`);
+                    audioInputs.forEach((device, index) => {
+                        const deviceName = device.label || `マイク ${index + 1}`;
+                        logMessage(`  📍 ${index + 1}. ${deviceName}`);
+                    });
+                } else {
+                    logMessage("⚠️ マイクデバイスが検出されませんでした");
+                    updateStatus("マイクデバイスが検出されませんでした", "error");
+                }
+            } catch (error) {
+                logMessage("⚠️ デバイス一覧の取得に失敗しました: " + error.message);
+                logMessage("💡 マイクへのアクセス権限が必要な場合があります");
+            }
+        }
+
+        async function testMicrophone() {
+            try {
+                logMessage("🧪 マイクテストを開始します...");
+                updateStatus("マイクテスト中...", "info");
+
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error("このブラウザはマイクアクセスをサポートしていません");
+                }
+
+                // Request microphone access
+                const testStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                const audioTracks = testStream.getAudioTracks();
+
+                if (audioTracks.length > 0) {
+                    const track = audioTracks[0];
+                    logMessage("✅ マイクテスト成功！");
+                    logMessage(`🎤 デバイス名: ${track.label || "不明"}`);
+                    logMessage(`🎤 設定: ${JSON.stringify(track.getSettings(), null, 2)}`);
+                    logMessage(`🎤 有効: ${track.enabled ? "はい" : "いいえ"}`);
+                    logMessage(`🎤 ミュート: ${track.muted ? "はい" : "いいえ"}`);
+                    updateStatus("マイクテスト成功！", "success");
+
+                    // Test audio level
+                    const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                    const source = audioContext.createMediaStreamSource(testStream);
+                    const analyser = audioContext.createAnalyser();
+                    analyser.fftSize = 256;
+                    source.connect(analyser);
+
+                    const dataArray = new Uint8Array(analyser.frequencyBinCount);
+                    let testCount = 0;
+                    const testInterval = setInterval(() => {
+                        analyser.getByteFrequencyData(dataArray);
+                        let sum = 0;
+                        for (let i = 0; i < dataArray.length; i++) {
+                            sum += dataArray[i];
+                        }
+                        const average = sum / dataArray.length;
+                        const level = (average / 255 * 100).toFixed(1);
+
+                        if (testCount === 0) {
+                            logMessage(`📊 音声レベル: ${level}%`);
+                        }
+
+                        testCount++;
+                        if (testCount >= 10) {
+                            clearInterval(testInterval);
+                            testStream.getTracks().forEach(track => track.stop());
+                            audioContext.close();
+                            logMessage("✅ マイクテスト完了");
+                        }
+                    }, 100);
+                } else {
+                    throw new Error("マイクトラックが見つかりませんでした");
+                }
+            } catch (error) {
+                logMessage("❌ マイクテスト失敗: " + error.message);
+                updateStatus("マイクテスト失敗: " + error.message, "error");
+
+                if (error.name === 'NotAllowedError') {
+                    logMessage("💡 ブラウザの設定でマイクの権限を許可してください");
+                } else if (error.name === 'NotFoundError') {
+                    logMessage("💡 マイクが接続されているか確認してください");
+                }
+            }
+        }
 
         function logMessage(message) {
             const logContainer = document.getElementById("logContainer");
@@ -129,159 +339,93 @@
             try {
                 logMessage("🚀 セッション開始中...");
                 updateStatus("セッション開始中...", "info");
-                
+
                 document.getElementById("startButton").disabled = true;
                 document.getElementById("stopButton").disabled = false;
+                document.getElementById("cancelButton").disabled = true;
+                document.getElementById("updatePromptButton").disabled = false;
 
-                // Get ephemeral token from backend
-                logMessage("🔑 エフェメラルトークンを取得中...");
-                // バックエンドのURLを環境に応じて設定（Docker Composeの場合はバックエンドサービス名を使用）
-                const backendUrl = window.location.hostname === 'localhost' 
-                    ? 'http://localhost:5001' 
+                // Get WebSocket URL from backend
+                logMessage("🔑 WebSocket URLを取得中...");
+                const backendUrl = window.location.hostname === 'localhost'
+                    ? 'http://localhost:5001'
                     : 'http://backend:5001';
-                const tokenResponse = await fetch(`${backendUrl}/token`, {
+
+                const urlResponse = await fetch(`${backendUrl}/websocket-url`, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
                     },
                 });
 
-                if (!tokenResponse.ok) {
-                    let errorMessage = `Token request failed: ${tokenResponse.status} ${tokenResponse.statusText}`;
-                    try {
-                        const errorData = await tokenResponse.json();
-                        logMessage("❌ エラーレスポンス: " + JSON.stringify(errorData, null, 2));
-                        if (errorData.error) {
-                            errorMessage += ` - ${errorData.error}`;
-                        }
-                        if (errorData.detail) {
-                            errorMessage += ` - ${errorData.detail}`;
-                        }
-                    } catch (e) {
-                        const errorText = await tokenResponse.text();
-                        logMessage("❌ エラーレスポンステキスト: " + errorText);
-                        errorMessage += ` - ${errorText}`;
-                    }
-                    throw new Error(errorMessage);
+                if (!urlResponse.ok) {
+                    const errorData = await urlResponse.json();
+                    throw new Error(`WebSocket URL取得失敗: ${errorData.error || urlResponse.statusText}`);
                 }
 
-                const tokenData = await tokenResponse.json();
-                logMessage("✅ エフェメラルトークンを取得しました");
-                logMessage("📋 セッションID: " + (tokenData.session?.id || 'N/A'));
+                const urlData = await urlResponse.json();
+                const wsUrl = urlData.websocket_url;
+                const auth = urlData.auth;
 
-                // Create RTCPeerConnection
-                peerConnection = new RTCPeerConnection({
-                    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
-                });
+                logMessage("✅ WebSocket URLを取得しました: " + wsUrl);
 
-                logMessage("📡 RTCPeerConnectionを作成しました");
+                // Build WebSocket URL with authentication
+                // APIキーのみを使用し、Bearer tokenは使用しない（Teams関連の認証を避けるため）
+                let finalWsUrl = wsUrl;
+                if (auth.api_key) {
+                    finalWsUrl += `&api-key=${encodeURIComponent(auth.api_key)}`;
+                    logMessage("🔑 APIキーを使用してWebSocket接続します");
+                } else {
+                    // APIキーが設定されていない場合はエラー
+                    throw new Error("APIキーが設定されていません。AZURE_OPENAI_API_KEY環境変数を設定してください。Bearer token認証はWebSocket接続ではサポートされていません。");
+                }
 
-                // Handle incoming audio track
-                peerConnection.ontrack = (event) => {
-                    logMessage("🎵 オーディオトラックを受信しました");
-                    if (event.streams && event.streams[0]) {
-                        if (!audioElement) {
-                            audioElement = document.createElement('audio');
-                            audioElement.autoplay = true;
-                            audioElement.controls = true;
-                            document.body.appendChild(audioElement);
-                            logMessage("🔊 オーディオ要素を作成しました");
-                        }
-                        audioElement.srcObject = event.streams[0];
-                        logMessage("✅ オーディオストリームを割り当てました");
-                        
-                        audioElement.onloadstart = () => logMessage("🔄 オーディオ読み込み開始");
-                        audioElement.oncanplay = () => logMessage("▶️ オーディオ再生準備完了");
-                        audioElement.onplay = () => logMessage("🎵 オーディオ再生開始");
-                        audioElement.onerror = (e) => logMessage("❌ オーディオエラー: " + e.message);
-                    } else {
-                        logMessage("⚠️ トラックイベントにストリームがありません");
-                    }
-                };
+                // Connect to WebSocket
+                logMessage("📡 WebSocket接続中...");
+                // WebSocket接続時にブラウザが自動的に認証情報を送信しないようにする
+                websocket = new WebSocket(finalWsUrl);
 
-                // Create data channel
-                dataChannel = peerConnection.createDataChannel('realtime-channel');
-                logMessage("📡 データチャネルを作成しました");
-
-                dataChannel.addEventListener('open', () => {
-                    logMessage('✅ データチャネルが開きました - メッセージ送信準備完了');
+                websocket.addEventListener('open', () => {
+                    logMessage("✅ WebSocket接続が開きました");
                     updateStatus("セッション接続完了", "success");
+
+                    // Initialize session with configuration from UI
+                    const systemPrompt = document.getElementById("systemPromptInput").value.trim() || "You are a helpful assistant.";
+                    logMessage("📝 システムプロンプトを設定: " + systemPrompt);
+
+                    sendEvent({
+                        type: "session.update",
+                        session: {
+                            type: "realtime",
+                            instructions: systemPrompt,
+                            audio: {
+                                output: {
+                                    voice: "marin"
+                                }
+                            }
+                        }
+                    });
                 });
 
-                dataChannel.addEventListener('close', () => {
-                    logMessage('❌ データチャネルが閉じました');
-                    updateStatus("セッション終了", "info");
-                });
-                
-                dataChannel.addEventListener('error', (error) => {
-                    logMessage('❌ データチャネルエラー: ' + error);
-                    updateStatus("エラーが発生しました", "error");
-                });
-
-                dataChannel.addEventListener('message', (event) => {
+                websocket.addEventListener('message', (event) => {
                     try {
                         const message = JSON.parse(event.data);
-                        logMessage("📥 受信メッセージ: " + JSON.stringify(message, null, 2));
+                        handleWebSocketMessage(message);
                     } catch (e) {
-                        logMessage("📥 受信データ: " + event.data);
+                        logMessage("📥 受信データ (JSON以外): " + event.data.substring(0, 100));
                     }
                 });
 
-                // Connection state logging
-                peerConnection.onconnectionstatechange = () => {
-                    logMessage("🔗 接続状態: " + peerConnection.connectionState);
-                    if (peerConnection.connectionState === 'failed' || 
-                        peerConnection.connectionState === 'disconnected') {
-                        updateStatus("接続が切断されました", "error");
-                    }
-                };
-                
-                peerConnection.oniceconnectionstatechange = () => {
-                    logMessage("🧊 ICE接続状態: " + peerConnection.iceConnectionState);
-                };
-
-                // Create offer
-                logMessage("📤 オファーを作成中...");
-                const offer = await peerConnection.createOffer();
-                await peerConnection.setLocalDescription(offer);
-                logMessage("✅ ローカルディスクリプションを設定しました");
-
-                // Send offer to Azure OpenAI Realtime API
-                // Check if session_url exists in response
-                if (!tokenData.session_url) {
-                    logMessage("❌ トークンレスポンスにsession_urlが含まれていません");
-                    logMessage("📋 トークンレスポンス: " + JSON.stringify(tokenData, null, 2));
-                    throw new Error("トークンレスポンスにsession_urlが含まれていません");
-                }
-                
-                const sessionUrl = tokenData.session_url;
-                logMessage("🌐 セッションURL: " + sessionUrl);
-                logMessage("📤 SDPオファーを送信: " + offer.sdp.substring(0, 100) + "...");
-
-                const sdpResponse = await fetch(sessionUrl, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/sdp',
-                    },
-                    body: offer.sdp
+                websocket.addEventListener('error', (error) => {
+                    logMessage("❌ WebSocketエラー: " + error);
+                    updateStatus("WebSocketエラーが発生しました", "error");
                 });
 
-                logMessage("📥 SDPレスポンスステータス: " + sdpResponse.status + " " + sdpResponse.statusText);
-                
-                if (!sdpResponse.ok) {
-                    const errorText = await sdpResponse.text();
-                    logMessage("❌ SDPエラーレスポンス: " + errorText);
-                    throw new Error(`SDP request failed: ${sdpResponse.status} ${sdpResponse.statusText} - ${errorText}`);
-                }
-
-                const answerSdp = await sdpResponse.text();
-                logMessage("✅ アンサーSDPを受信しました");
-
-                await peerConnection.setRemoteDescription({
-                    type: 'answer',
-                    sdp: answerSdp
+                websocket.addEventListener('close', () => {
+                    logMessage("❌ WebSocket接続が閉じました");
+                    updateStatus("セッション終了", "info");
+                    stopMicrophone();
                 });
-                logMessage("✅ リモートディスクリプションを設定しました");
 
             } catch (error) {
                 logMessage("❌ エラー: " + error.message);
@@ -289,87 +433,791 @@
                 console.error(error);
                 document.getElementById("startButton").disabled = false;
                 document.getElementById("stopButton").disabled = true;
+                document.getElementById("cancelButton").disabled = true;
+                document.getElementById("updatePromptButton").disabled = true;
             }
         }
 
-        function sendTextMessage() {
-            if (!dataChannel || dataChannel.readyState !== 'open') {
-                alert("データチャネルが開いていません。まずセッションを開始してください。");
+        function handleWebSocketMessage(message) {
+            // 頻繁に送信されるイベントのログは抑制
+            const shouldLogFullMessage = !["response.output_audio.delta", "response.output_audio_transcript.delta"].includes(message.type);
+
+            if (shouldLogFullMessage) {
+                logMessage("📥 受信: " + JSON.stringify(message, null, 2));
+            }
+
+            switch (message.type) {
+                case "session.created":
+                    sessionId = message.session?.id;
+                    logMessage("✅ セッション作成完了: " + sessionId);
+                    break;
+
+                case "session.updated":
+                    logMessage("✅ セッション更新完了");
+                    // 初期メッセージが設定されている場合は話させる
+                    const initialMessage = document.getElementById("initialMessageInput").value.trim();
+                    if (initialMessage) {
+                        logMessage("📢 初期メッセージを送信: " + initialMessage);
+                        // 特定のテキストを話させるためにinstructionsフィールドを使用
+                        // Azure OpenAI Realtime APIではmodalitiesパラメータは不要（セッション設定に従う）
+                        sendEvent({
+                            type: "response.create",
+                            response: {
+                                instructions: `Please say exactly: "${initialMessage}"`
+                            }
+                        });
+                    }
+                    // セッション更新後、自動的にマイクを開始
+                    updateMicStatus("マイク開始中...", false);
+                    startMicrophone();
+                    break;
+
+                case "conversation.item.created":
+                    if (message.item?.type === "message" && message.item?.role === "assistant") {
+                        logMessage("💬 アシスタントメッセージ受信");
+                    }
+                    break;
+
+                case "input_audio_buffer.speech_started":
+                    logMessage("🎤 ユーザーが話し始めました");
+                    // ユーザーが話し始めた場合、サーバーが自動的にレスポンスをキャンセルする
+                    // このイベントを受け取ったら、オーディオ再生を停止する準備をする
+                    break;
+
+                case "conversation.item.input_audio_transcription.completed":
+                    const transcription = message.transcript;
+                    logMessage("🎤 音声認識: " + transcription);
+                    updateTranscription(transcription);
+                    break;
+
+                case "response.created":
+                    currentResponseId = message.response?.id || null;
+                    logMessage("✅ レスポンス作成開始: " + currentResponseId);
+                    // 応答停止ボタンを有効化
+                    document.getElementById("cancelButton").disabled = false;
+                    break;
+
+                case "response.output_item.added":
+                    logMessage("📦 レスポンスアイテム追加");
+                    break;
+
+                case "response.content_part.added":
+                    logMessage("📄 コンテンツパート追加");
+                    break;
+
+                case "response.output_audio_transcript.delta":
+                    const delta = message.delta;
+                    if (delta) {
+                        logMessage("📝 テキスト出力: " + delta);
+                    }
+                    break;
+
+                case "response.output_audio_transcript.done":
+                    const fullText = message.text;
+                    logMessage("✅ 完全なテキスト: " + fullText);
+                    break;
+
+                case "response.output_audio.delta":
+                    // Audio data in base64
+                    if (message.delta) {
+                        handleAudioDelta(message.delta);
+                    }
+                    break;
+
+                case "response.output_audio.done":
+                    logMessage("✅ オーディオ出力完了");
+                    // 残りのオーディオバッファを再生
+                    playRemainingAudio();
+                    break;
+
+                case "response.output_item.done":
+                    logMessage("✅ 出力アイテム完了");
+                    break;
+
+                case "response.done":
+                    logMessage("✅ レスポンス完了");
+                    if (message.response?.usage) {
+                        logMessage("📊 使用量: " + JSON.stringify(message.response.usage, null, 2));
+                    }
+                    // レスポンス完了時に残りの音声を再生
+                    playRemainingAudio();
+                    // 応答停止ボタンを無効化
+                    currentResponseId = null;
+                    document.getElementById("cancelButton").disabled = true;
+                    break;
+
+                case "response.cancelled":
+                    logMessage("🛑 レスポンスがキャンセルされました");
+                    // オーディオバッファをクリア
+                    audioBuffer = new Uint8Array(0);
+                    nextPlayTime = 0;
+                    // 応答停止ボタンを無効化
+                    currentResponseId = null;
+                    document.getElementById("cancelButton").disabled = true;
+                    updateStatus("応答を停止しました", "info");
+                    break;
+
+                case "error":
+                    logMessage("❌ エラー: " + JSON.stringify(message, null, 2));
+                    updateStatus("エラーが発生しました", "error");
+                    break;
+            }
+        }
+
+        let audioBuffer = new Uint8Array(0);
+        let audioQueue = [];
+        let isPlayingAudio = false;
+        let nextPlayTime = 0;
+        let audioContextSampleRate = 24000;
+
+        function handleAudioDelta(base64Audio) {
+            // Decode base64 audio and add to buffer
+            try {
+                if (!base64Audio || base64Audio.length === 0) {
+                    return;
+                }
+
+                // より効率的なbase64デコード
+                const binaryString = atob(base64Audio);
+                const len = binaryString.length;
+                const bytes = new Uint8Array(len);
+                for (let i = 0; i < len; i++) {
+                    bytes[i] = binaryString.charCodeAt(i);
+                }
+
+                // 既存のバッファと新しいデータを結合
+                const newBuffer = new Uint8Array(audioBuffer.length + bytes.length);
+                newBuffer.set(audioBuffer);
+                newBuffer.set(bytes, audioBuffer.length);
+                audioBuffer = newBuffer;
+
+                // バッファが十分なサイズになったら再生を開始
+                scheduleAudioPlayback();
+            } catch (e) {
+                logMessage("❌ オーディオデコードエラー: " + e.message);
+                console.error("オーディオデコードエラー詳細:", e);
+            }
+        }
+
+        async function scheduleAudioPlayback() {
+            if (!audioContext) {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)({
+                    sampleRate: 24000 // GPT Realtime API uses 24kHz
+                });
+                audioContextSampleRate = audioContext.sampleRate;
+            }
+
+            if (audioContext.state === 'suspended') {
+                await audioContext.resume();
+            }
+
+            // より大きなチャンクサイズを使用（200ms = 9600 bytes）
+            const minChunkSize = 9600; // 24000 * 0.2 * 2 bytes
+            if (isPlayingAudio || audioBuffer.length < minChunkSize) {
                 return;
             }
 
-            const messageInput = document.getElementById("messageInput");
-            const text = messageInput.value.trim();
-            
-            if (!text) {
-                alert("メッセージを入力してください。");
+            isPlayingAudio = true;
+
+            // 現在の再生時間を取得
+            const currentTime = audioContext.currentTime;
+            if (nextPlayTime < currentTime) {
+                nextPlayTime = currentTime;
+            }
+
+            try {
+                while (audioBuffer.length >= minChunkSize) {
+                    // 200msのチャンクを取得
+                    const chunkSize = minChunkSize;
+                    const chunk = audioBuffer.slice(0, chunkSize);
+                    audioBuffer = audioBuffer.slice(chunkSize);
+
+                    // PCM16をFloat32に変換
+                    const sampleCount = chunk.length / 2;
+                    const audioBufferNode = audioContext.createBuffer(1, sampleCount, audioContextSampleRate);
+                    const channelData = audioBufferNode.getChannelData(0);
+
+                    // より効率的なPCM16デコード
+                    const dataView = new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+                    for (let i = 0; i < sampleCount; i++) {
+                        const sample = dataView.getInt16(i * 2, true);
+                        channelData[i] = Math.max(-1, Math.min(1, sample / 32768.0));
+                    }
+
+                    // オーディオソースを作成してキューイング
+                    const source = audioContext.createBufferSource();
+                    source.buffer = audioBufferNode;
+                    source.connect(audioContext.destination);
+
+                    // 正確なタイミングで再生
+                    source.start(nextPlayTime);
+
+                    // 次の再生時間を更新
+                    nextPlayTime += audioBufferNode.duration;
+                }
+            } catch (error) {
+                logMessage(`❌ 音声再生エラー: ${error.message}`);
+                console.error("音声再生エラー詳細:", error);
+            }
+
+            isPlayingAudio = false;
+        }
+
+        async function playRemainingAudio() {
+            if (!audioContext || audioBuffer.length === 0) {
+                return;
+            }
+
+            if (audioContext.state === 'suspended') {
+                await audioContext.resume();
+            }
+
+            // 残りのバッファをすべて再生
+            try {
+                if (audioBuffer.length >= 2) {
+                    const sampleCount = audioBuffer.length / 2;
+                    const audioBufferNode = audioContext.createBuffer(1, sampleCount, audioContextSampleRate);
+                    const channelData = audioBufferNode.getChannelData(0);
+
+                    // PCM16をFloat32に変換
+                    const dataView = new DataView(audioBuffer.buffer, audioBuffer.byteOffset, audioBuffer.byteLength);
+                    for (let i = 0; i < sampleCount; i++) {
+                        const sample = dataView.getInt16(i * 2, true);
+                        channelData[i] = Math.max(-1, Math.min(1, sample / 32768.0));
+                    }
+
+                    const source = audioContext.createBufferSource();
+                    source.buffer = audioBufferNode;
+                    source.connect(audioContext.destination);
+
+                    // 現在のキューに追加
+                    const currentTime = audioContext.currentTime;
+                    const playTime = Math.max(currentTime, nextPlayTime);
+                    source.start(playTime);
+                    nextPlayTime = playTime + audioBufferNode.duration;
+
+                    audioBuffer = new Uint8Array(0);
+                }
+            } catch (error) {
+                logMessage(`❌ 残りの音声再生エラー: ${error.message}`);
+                console.error("残りの音声再生エラー詳細:", error);
+            }
+        }
+
+        async function startMicrophone() {
+            try {
+                logMessage("🎤 マイクを開始しています...");
+
+                // Check if mediaDevices API is available
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error("このブラウザはマイクアクセスをサポートしていません。HTTPS接続またはlocalhostを使用してください。");
+                }
+
+
+                // Request microphone access
+                mediaStream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        channelCount: 1,
+                        sampleRate: 24000,
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        autoGainControl: true
+                    }
+                });
+
+                // Get microphone device info
+                const audioTracks = mediaStream.getAudioTracks();
+                if (audioTracks.length > 0) {
+                    const track = audioTracks[0];
+                    const deviceLabel = track.label || "不明なデバイス";
+                    updateMicName(deviceLabel);
+
+                    // Check if track is actually enabled
+                    if (!track.enabled) {
+                        track.enabled = true;
+                    }
+
+                    // Monitor track state
+                    track.onended = () => {
+                        updateMicStatus("マイクトラック終了", false);
+                    };
+                } else {
+                    throw new Error("マイクトラックが見つかりませんでした");
+                }
+
+                // Initialize AudioContext
+                if (!audioContext) {
+                    audioContext = new (window.AudioContext || window.webkitAudioContext)({
+                        sampleRate: 24000
+                    });
+                }
+
+                // Create MediaStreamAudioSourceNode
+                const source = audioContext.createMediaStreamSource(mediaStream);
+
+                // Create AnalyserNode for audio level monitoring
+                analyserNode = audioContext.createAnalyser();
+                analyserNode.fftSize = 256;
+                analyserNode.smoothingTimeConstant = 0.8;
+                source.connect(analyserNode);
+
+                // Start monitoring audio level
+                startAudioLevelMonitoring();
+
+                // Create ScriptProcessorNode for audio processing
+                const bufferSize = 4096;
+                audioProcessor = audioContext.createScriptProcessor(bufferSize, 1, 1);
+
+                // Set isRecording to true before connecting processor so audio level is always calculated
+                isRecording = true;
+
+                let processCallCount = 0;
+                audioProcessor.onaudioprocess = (e) => {
+                    processCallCount++;
+                    const inputData = e.inputBuffer.getChannelData(0);
+
+                    // Always calculate input volume level (regardless of recording state)
+                    let sum = 0;
+                    let max = 0;
+                    for (let i = 0; i < inputData.length; i++) {
+                        const abs = Math.abs(inputData[i]);
+                        sum += abs;
+                        max = Math.max(max, abs);
+                    }
+                    const avgLevel = sum / inputData.length;
+                    audioInputLevel = avgLevel;
+                    audioPeakLevel = max;
+
+
+                    // Only send audio data if recording and websocket is open
+                    if (isRecording && websocket && websocket.readyState === WebSocket.OPEN) {
+                        const pcm16 = new Int16Array(inputData.length);
+
+                        // Convert Float32 to PCM16
+                        for (let i = 0; i < inputData.length; i++) {
+                            const s = Math.max(-1, Math.min(1, inputData[i]));
+                            pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+                        }
+
+                        // Convert to base64
+                        const base64Audio = btoa(String.fromCharCode(...new Uint8Array(pcm16.buffer)));
+
+                        // Update audio data info
+                        audioDataCount++;
+                        const currentTime = Date.now();
+                        lastAudioDataTime = currentTime;
+                        updateAudioDataInfo(base64Audio.length, audioDataCount);
+
+                        // Send audio data continuously (Azure OpenAI Realtime API expects continuous stream)
+                        try {
+                            sendEvent({
+                                type: "input_audio_buffer.append",
+                                audio: base64Audio
+                            });
+                        } catch (error) {
+                            logMessage(`❌ 音声データ送信エラー: ${error.message}`);
+                            console.error("音声データ送信エラー:", error);
+                        }
+                    }
+                };
+
+                source.connect(audioProcessor);
+                // Note: ScriptProcessorNode needs to be connected to something to work
+                // Connect to a dummy GainNode (volume 0) to avoid feedback but keep processor active
+                dummyGainNode = audioContext.createGain();
+                dummyGainNode.gain.value = 0; // Silent output to avoid feedback
+                audioProcessor.connect(dummyGainNode);
+                dummyGainNode.connect(audioContext.destination); // Connect to destination but silent
+
+                updateMicStatus("マイク録音中", true);
+                logMessage("✅ マイク録音を開始しました");
+                updateStatus("マイク録音中...", "success");
+
+            } catch (error) {
+                let errorMessage = "マイクエラー: " + error.message;
+                let detailedMessage = error.message;
+
+                // Provide more helpful error messages
+                if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
+                    errorMessage = "マイクへのアクセスが拒否されました。ブラウザの設定でマイクの権限を許可してください。";
+                    detailedMessage = "権限エラー: ブラウザの設定 > プライバシーとセキュリティ > サイトの設定 > マイク でこのサイトのマイクアクセスを許可してください。";
+                } else if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
+                    errorMessage = "マイクデバイスが見つかりませんでした。マイクが接続されているか確認してください。";
+                    detailedMessage = "デバイスエラー: マイクが正しく接続され、システムで認識されているか確認してください。";
+                } else if (error.name === 'NotReadableError' || error.name === 'TrackStartError') {
+                    errorMessage = "マイクが他のアプリケーションで使用中の可能性があります。";
+                    detailedMessage = "読み取りエラー: 他のアプリケーションがマイクを使用していないか確認してください。";
+                } else if (error.name === 'OverconstrainedError' || error.name === 'ConstraintNotSatisfiedError') {
+                    errorMessage = "要求されたマイク設定がサポートされていません。デフォルト設定で再試行します。";
+                    detailedMessage = "設定エラー: " + error.message;
+                    // Try again with default settings
+                    try {
+                        logMessage("🔄 デフォルト設定で再試行します...");
+                        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                        logMessage("✅ デフォルト設定でマイクアクセスを取得しました");
+                        // Continue with the rest of the setup
+                        const audioTracks = mediaStream.getAudioTracks();
+                        if (audioTracks.length > 0) {
+                            const track = audioTracks[0];
+                            updateMicName(track.label || "デフォルトマイク");
+                            logMessage("🎤 マイクデバイス: " + (track.label || "デフォルトマイク"));
+                        }
+                        // Continue with audio context setup...
+                        if (!audioContext) {
+                            audioContext = new (window.AudioContext || window.webkitAudioContext)({
+                                sampleRate: 24000
+                            });
+                        }
+                        const source = audioContext.createMediaStreamSource(mediaStream);
+                        analyserNode = audioContext.createAnalyser();
+                        analyserNode.fftSize = 256;
+                        analyserNode.smoothingTimeConstant = 0.8;
+                        source.connect(analyserNode);
+                        startAudioLevelMonitoring();
+                        const bufferSize = 4096;
+                        audioProcessor = audioContext.createScriptProcessor(bufferSize, 1, 1);
+
+                        // Set isRecording to true before connecting processor
+                        isRecording = true;
+
+                        audioProcessor.onaudioprocess = (e) => {
+                            const inputData = e.inputBuffer.getChannelData(0);
+
+                            // Always calculate input volume level
+                            let sum = 0;
+                            let max = 0;
+                            for (let i = 0; i < inputData.length; i++) {
+                                const abs = Math.abs(inputData[i]);
+                                sum += abs;
+                                max = Math.max(max, abs);
+                            }
+                            audioInputLevel = sum / inputData.length;
+                            audioPeakLevel = max;
+
+                            // Only send audio data if recording and websocket is open
+                            if (isRecording && websocket && websocket.readyState === WebSocket.OPEN) {
+                                const pcm16 = new Int16Array(inputData.length);
+                                for (let i = 0; i < inputData.length; i++) {
+                                    const s = Math.max(-1, Math.min(1, inputData[i]));
+                                    pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+                                }
+                                const base64Audio = btoa(String.fromCharCode(...new Uint8Array(pcm16.buffer)));
+                                audioDataCount++;
+                                lastAudioDataTime = Date.now();
+                                updateAudioDataInfo(base64Audio.length, audioDataCount);
+                                sendEvent({
+                                    type: "input_audio_buffer.append",
+                                    audio: base64Audio
+                                });
+                            }
+                        };
+                        source.connect(audioProcessor);
+                        // Connect processor to dummy gain to keep it active
+                        dummyGainNode = audioContext.createGain();
+                        dummyGainNode.gain.value = 0;
+                        audioProcessor.connect(dummyGainNode);
+                        dummyGainNode.connect(audioContext.destination);
+                        updateMicStatus("マイク録音中", true);
+                        logMessage("✅ マイク録音を開始しました（デフォルト設定）");
+                        updateStatus("マイク録音中...", "success");
+                        return; // Success, exit early
+                    } catch (retryError) {
+                        errorMessage = "マイクアクセスに失敗しました（再試行も失敗）: " + retryError.message;
+                        detailedMessage = retryError.message;
+                    }
+                }
+
+                logMessage("❌ " + errorMessage);
+                logMessage("📋 詳細: " + detailedMessage);
+                logMessage("📋 エラー名: " + error.name);
+                logMessage("📋 エラースタック: " + (error.stack || "スタック情報なし"));
+                updateStatus(errorMessage, "error");
+                updateMicStatus("マイクエラー", false);
+
+                // Additional troubleshooting tips
+                if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+                    logMessage("💡 ヒント: HTTPS接続が必要な場合があります。localhostまたはHTTPSでアクセスしてください。");
+                }
+            }
+        }
+
+        function stopMicrophone() {
+            if (mediaStream) {
+                mediaStream.getTracks().forEach(track => track.stop());
+                mediaStream = null;
+            }
+
+            if (dummyGainNode) {
+                dummyGainNode.disconnect();
+                dummyGainNode = null;
+            }
+
+            if (audioProcessor) {
+                audioProcessor.disconnect();
+                audioProcessor.onaudioprocess = null;
+                audioProcessor = null;
+            }
+
+            if (audioWorkletNode) {
+                audioWorkletNode.disconnect();
+                audioWorkletNode = null;
+            }
+
+            if (analyserNode) {
+                analyserNode.disconnect();
+                analyserNode = null;
+            }
+
+            if (animationFrameId) {
+                cancelAnimationFrame(animationFrameId);
+                animationFrameId = null;
+            }
+
+            isRecording = false;
+            audioInputLevel = 0;
+            audioPeakLevel = 0;
+            audioDataCount = 0;
+            updateMicStatus("マイク停止", false);
+            updateAudioLevel(0);
+            updateMicName("-");
+            const audioDataInfo = document.getElementById("audioDataInfo");
+            if (audioDataInfo) {
+                audioDataInfo.textContent = "-";
+            }
+            logMessage("🛑 マイク録音を停止しました");
+        }
+
+        function updateMicStatus(statusText, isActive) {
+            const micStatusText = document.getElementById("micStatusText");
+            const micIndicator = document.getElementById("micIndicator");
+
+            if (micStatusText) {
+                micStatusText.textContent = statusText;
+            }
+
+            if (micIndicator) {
+                if (isActive) {
+                    micIndicator.style.backgroundColor = "#4CAF50";
+                    micIndicator.style.animation = "pulse 1.5s infinite";
+                } else {
+                    micIndicator.style.backgroundColor = "#ccc";
+                    micIndicator.style.animation = "none";
+                }
+            }
+        }
+
+        function updateAudioLevel(level) {
+            const audioLevelFill = document.getElementById("audioLevelFill");
+            const audioLevelPeak = document.getElementById("audioLevelPeak");
+            const inputVolumeText = document.getElementById("inputVolumeText");
+
+            // Use actual input level from processor
+            const actualLevel = audioInputLevel || level;
+            const peakLevel = audioPeakLevel || level;
+            const percentage = Math.min(100, Math.max(0, actualLevel * 100));
+            const peakPercentage = Math.min(100, Math.max(0, peakLevel * 100));
+
+            if (audioLevelFill) {
+                audioLevelFill.style.width = percentage + "%";
+
+                // 色を変更（低: 緑、中: 黄、高: 赤）
+                if (percentage < 10) {
+                    audioLevelFill.style.backgroundColor = "#9E9E9E";
+                } else if (percentage < 30) {
+                    audioLevelFill.style.backgroundColor = "#4CAF50";
+                } else if (percentage < 70) {
+                    audioLevelFill.style.backgroundColor = "#FFC107";
+                } else {
+                    audioLevelFill.style.backgroundColor = "#F44336";
+                }
+            }
+
+            if (audioLevelPeak) {
+                audioLevelPeak.style.left = peakPercentage + "%";
+            }
+
+            if (inputVolumeText) {
+                inputVolumeText.textContent = percentage.toFixed(1) + "%";
+                inputVolumeText.style.color = percentage > 5 ? "#4CAF50" : "#999";
+            }
+        }
+
+        function updateMicName(name) {
+            const micName = document.getElementById("micName");
+            if (micName) {
+                micName.textContent = name;
+            }
+        }
+
+        function updateAudioDataInfo(dataSize, count) {
+            const audioDataInfo = document.getElementById("audioDataInfo");
+            if (audioDataInfo) {
+                const timeSinceLastData = Date.now() - lastAudioDataTime;
+                const status = timeSinceLastData < 200 ? "送信中" : "停止";
+                audioDataInfo.textContent = `${status} (${count}回, ${dataSize} bytes)`;
+                audioDataInfo.style.color = timeSinceLastData < 200 ? "#4CAF50" : "#999";
+            }
+        }
+
+        function updateTranscription(text) {
+            const transcriptionText = document.getElementById("transcriptionText");
+            if (transcriptionText) {
+                transcriptionText.textContent = text || "-";
+                transcriptionText.style.color = "#1976d2";
+            }
+        }
+
+        function startAudioLevelMonitoring() {
+            if (!analyserNode) return;
+
+            const dataArray = new Uint8Array(analyserNode.frequencyBinCount);
+
+            function monitor() {
+                if (!analyserNode) {
+                    // Reset levels when analyser is not available
+                    audioInputLevel = 0;
+                    audioPeakLevel = 0;
+                    updateAudioLevel(0);
+                    return;
+                }
+
+                // Always monitor audio level when analyser is available (even if not recording)
+                analyserNode.getByteFrequencyData(dataArray);
+
+                // Calculate average volume from frequency data (backup method)
+                let sum = 0;
+                for (let i = 0; i < dataArray.length; i++) {
+                    sum += dataArray[i];
+                }
+                const average = sum / dataArray.length;
+                const normalizedLevel = average / 255;
+
+                // Use actual input level from processor if available, otherwise use analyser data
+                // audioInputLevel is updated by processor.onaudioprocess
+                if (audioInputLevel > 0) {
+                    // Use the level calculated from processor (more accurate)
+                    updateAudioLevel(audioInputLevel);
+                } else {
+                    // Fallback to analyser data
+                    updateAudioLevel(normalizedLevel);
+                }
+
+                // Reset peak level gradually (only if not actively receiving audio)
+                if (audioPeakLevel > 0 && audioInputLevel < 0.001) {
+                    audioPeakLevel *= 0.95;
+                }
+
+                animationFrameId = requestAnimationFrame(monitor);
+            }
+
+            monitor();
+        }
+
+        function sendEvent(event) {
+            if (!websocket || websocket.readyState !== WebSocket.OPEN) {
+                if (event.type !== "input_audio_buffer.append") {
+                    logMessage("⚠️ WebSocketが接続されていません: " + event.type);
+                }
                 return;
             }
 
             try {
-                const event = {
-                    type: "conversation.item.create",
-                    item: {
-                        type: "message",
-                        role: "user",
-                        content: [
-                            {
-                                type: "input_text",
-                                text: text,
-                            },
-                        ],
-                    },
-                };
-                
-                logMessage("📤 テキストメッセージを送信: " + text);
-                dataChannel.send(JSON.stringify(event));
-                
-                // Trigger AI response
-                const responseEvent = {
-                    type: "response.create"
-                };
-                dataChannel.send(JSON.stringify(responseEvent));
-                logMessage("📤 response.createイベントを送信しました");
-                
-                messageInput.value = "";
+                websocket.send(JSON.stringify(event));
+                // 頻繁に送信されるイベントのログは抑制（最初の数回と定期的にログ出力）
+                if (event.type !== "input_audio_buffer.append") {
+                    logMessage("📤 送信: " + JSON.stringify(event, null, 2));
+                }
             } catch (error) {
-                logMessage("❌ メッセージ送信エラー: " + error.message);
+                logMessage(`❌ イベント送信エラー (${event.type}): ${error.message}`);
             }
+        }
+
+        function cancelResponse() {
+            if (!websocket || websocket.readyState !== WebSocket.OPEN) {
+                logMessage("⚠️ WebSocketが接続されていません");
+                return;
+            }
+
+            if (!currentResponseId) {
+                logMessage("⚠️ 進行中のレスポンスがありません");
+                return;
+            }
+
+            logMessage("🛑 レスポンスをキャンセルしています...");
+
+            // レスポンスをキャンセル
+            sendEvent({
+                type: "response.cancel",
+                response_id: currentResponseId
+            });
+
+            // オーディオバッファをクリア
+            sendEvent({
+                type: "output_audio_buffer.clear"
+            });
+
+            // ローカルのオーディオバッファもクリア
+            audioBuffer = new Uint8Array(0);
+            nextPlayTime = 0;
+
+            updateStatus("応答を停止中...", "info");
         }
 
         function stopSession() {
             logMessage("🛑 セッションを終了しています...");
-            
-            if (dataChannel) {
-                dataChannel.close();
-                dataChannel = null;
+
+            // 進行中のレスポンスがあればキャンセル
+            if (currentResponseId && websocket && websocket.readyState === WebSocket.OPEN) {
+                cancelResponse();
             }
-            
-            if (peerConnection) {
-                peerConnection.close();
-                peerConnection = null;
+
+            stopMicrophone();
+            updateTranscription("-");
+
+            if (websocket) {
+                websocket.close();
+                websocket = null;
             }
-            
-            if (audioElement) {
-                audioElement.pause();
-                audioElement.srcObject = null;
-                audioElement.remove();
-                audioElement = null;
+
+            if (audioContext) {
+                audioContext.close();
+                audioContext = null;
             }
-            
+
             logMessage("✅ セッションを終了しました");
             updateStatus("セッション終了", "info");
             document.getElementById("startButton").disabled = false;
             document.getElementById("stopButton").disabled = true;
+            document.getElementById("cancelButton").disabled = true;
+            document.getElementById("updatePromptButton").disabled = true;
+            currentResponseId = null;
         }
 
-        // Allow Enter key to send message
-        document.getElementById("messageInput").addEventListener("keypress", function(event) {
-            if (event.key === "Enter") {
-                sendTextMessage();
+        function updateSystemPrompt() {
+            if (!websocket || websocket.readyState !== WebSocket.OPEN) {
+                logMessage("⚠️ WebSocketが接続されていません");
+                updateStatus("WebSocketが接続されていません", "error");
+                return;
             }
-        });
+
+            const newPrompt = document.getElementById("systemPromptInput").value.trim();
+            if (!newPrompt) {
+                logMessage("⚠️ システムプロンプトが空です");
+                updateStatus("システムプロンプトを入力してください", "error");
+                return;
+            }
+
+            logMessage("📝 システムプロンプトを更新中: " + newPrompt);
+            updateStatus("システムプロンプトを更新中...", "info");
+
+            sendEvent({
+                type: "session.update",
+                session: {
+                    instructions: newPrompt
+                }
+            });
+        }
     </script>
 </body>
-</html>
 
+</html>

@@ -16,6 +16,8 @@ services:
       - MODEL_DEPLOYMENT_NAME=${MODEL_DEPLOYMENT_NAME}
       - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY}
       - PORT=5001
+      - FLASK_ENV=development
+      - FLASK_DEBUG=1
     env_file:
       - .env
     command: python app.py
