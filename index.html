@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GPT Realtime API - WebRTC Demo</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+        }
+        h1 {
+            color: #333;
+        }
+        button {
+            background-color: #0078d4;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+            margin: 5px;
+        }
+        button:hover {
+            background-color: #005a9e;
+        }
+        button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        #logContainer {
+            background-color: #f9f9f9;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            padding: 15px;
+            max-height: 500px;
+            overflow-y: auto;
+            font-family: monospace;
+            font-size: 12px;
+            line-height: 1.6;
+        }
+        #logContainer p {
+            margin: 5px 0;
+            padding: 2px 0;
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+        }
+        .status.success {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        .status.error {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        .status.info {
+            background-color: #d1ecf1;
+            color: #0c5460;
+            border: 1px solid #bee5eb;
+        }
+        input[type="text"] {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 14px;
+            margin: 10px 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>GPT Realtime API - WebRTC Demo</h1>
+        <div id="statusContainer"></div>
+        
+        <div>
+            <button id="startButton" onclick="startSession()">セッション開始</button>
+            <button id="stopButton" onclick="stopSession()" disabled>セッション終了</button>
+        </div>
+        
+        <div style="margin-top: 20px;">
+            <label for="messageInput">テキストメッセージ:</label>
+            <input type="text" id="messageInput" placeholder="メッセージを入力..." />
+            <button onclick="sendTextMessage()">送信</button>
+        </div>
+        
+        <div style="margin-top: 20px;">
+            <h3>ログ:</h3>
+            <div id="logContainer"></div>
+        </div>
+    </div>
+
+    <script>
+        let peerConnection = null;
+        let dataChannel = null;
+        let audioElement = null;
+
+        function logMessage(message) {
+            const logContainer = document.getElementById("logContainer");
+            const p = document.createElement("p");
+            p.textContent = new Date().toLocaleTimeString() + " - " + message;
+            logContainer.appendChild(p);
+            logContainer.scrollTop = logContainer.scrollHeight;
+            console.log(message);
+        }
+
+        function updateStatus(message, type = 'info') {
+            const statusContainer = document.getElementById("statusContainer");
+            statusContainer.innerHTML = `<div class="status ${type}">${message}</div>`;
+        }
+
+        async function startSession() {
+            try {
+                logMessage("🚀 セッション開始中...");
+                updateStatus("セッション開始中...", "info");
+                
+                document.getElementById("startButton").disabled = true;
+                document.getElementById("stopButton").disabled = false;
+
+                // Get ephemeral token from backend
+                logMessage("🔑 エフェメラルトークンを取得中...");
+                // バックエンドのURLを環境に応じて設定（Docker Composeの場合はバックエンドサービス名を使用）
+                const backendUrl = window.location.hostname === 'localhost' 
+                    ? 'http://localhost:5001' 
+                    : 'http://backend:5001';
+                const tokenResponse = await fetch(`${backendUrl}/token`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                });
+
+                if (!tokenResponse.ok) {
+                    let errorMessage = `Token request failed: ${tokenResponse.status} ${tokenResponse.statusText}`;
+                    try {
+                        const errorData = await tokenResponse.json();
+                        logMessage("❌ エラーレスポンス: " + JSON.stringify(errorData, null, 2));
+                        if (errorData.error) {
+                            errorMessage += ` - ${errorData.error}`;
+                        }
+                        if (errorData.detail) {
+                            errorMessage += ` - ${errorData.detail}`;
+                        }
+                    } catch (e) {
+                        const errorText = await tokenResponse.text();
+                        logMessage("❌ エラーレスポンステキスト: " + errorText);
+                        errorMessage += ` - ${errorText}`;
+                    }
+                    throw new Error(errorMessage);
+                }
+
+                const tokenData = await tokenResponse.json();
+                logMessage("✅ エフェメラルトークンを取得しました");
+                logMessage("📋 セッションID: " + (tokenData.session?.id || 'N/A'));
+
+                // Create RTCPeerConnection
+                peerConnection = new RTCPeerConnection({
+                    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+                });
+
+                logMessage("📡 RTCPeerConnectionを作成しました");
+
+                // Handle incoming audio track
+                peerConnection.ontrack = (event) => {
+                    logMessage("🎵 オーディオトラックを受信しました");
+                    if (event.streams && event.streams[0]) {
+                        if (!audioElement) {
+                            audioElement = document.createElement('audio');
+                            audioElement.autoplay = true;
+                            audioElement.controls = true;
+                            document.body.appendChild(audioElement);
+                            logMessage("🔊 オーディオ要素を作成しました");
+                        }
+                        audioElement.srcObject = event.streams[0];
+                        logMessage("✅ オーディオストリームを割り当てました");
+                        
+                        audioElement.onloadstart = () => logMessage("🔄 オーディオ読み込み開始");
+                        audioElement.oncanplay = () => logMessage("▶️ オーディオ再生準備完了");
+                        audioElement.onplay = () => logMessage("🎵 オーディオ再生開始");
+                        audioElement.onerror = (e) => logMessage("❌ オーディオエラー: " + e.message);
+                    } else {
+                        logMessage("⚠️ トラックイベントにストリームがありません");
+                    }
+                };
+
+                // Create data channel
+                dataChannel = peerConnection.createDataChannel('realtime-channel');
+                logMessage("📡 データチャネルを作成しました");
+
+                dataChannel.addEventListener('open', () => {
+                    logMessage('✅ データチャネルが開きました - メッセージ送信準備完了');
+                    updateStatus("セッション接続完了", "success");
+                });
+
+                dataChannel.addEventListener('close', () => {
+                    logMessage('❌ データチャネルが閉じました');
+                    updateStatus("セッション終了", "info");
+                });
+                
+                dataChannel.addEventListener('error', (error) => {
+                    logMessage('❌ データチャネルエラー: ' + error);
+                    updateStatus("エラーが発生しました", "error");
+                });
+
+                dataChannel.addEventListener('message', (event) => {
+                    try {
+                        const message = JSON.parse(event.data);
+                        logMessage("📥 受信メッセージ: " + JSON.stringify(message, null, 2));
+                    } catch (e) {
+                        logMessage("📥 受信データ: " + event.data);
+                    }
+                });
+
+                // Connection state logging
+                peerConnection.onconnectionstatechange = () => {
+                    logMessage("🔗 接続状態: " + peerConnection.connectionState);
+                    if (peerConnection.connectionState === 'failed' || 
+                        peerConnection.connectionState === 'disconnected') {
+                        updateStatus("接続が切断されました", "error");
+                    }
+                };
+                
+                peerConnection.oniceconnectionstatechange = () => {
+                    logMessage("🧊 ICE接続状態: " + peerConnection.iceConnectionState);
+                };
+
+                // Create offer
+                logMessage("📤 オファーを作成中...");
+                const offer = await peerConnection.createOffer();
+                await peerConnection.setLocalDescription(offer);
+                logMessage("✅ ローカルディスクリプションを設定しました");
+
+                // Send offer to Azure OpenAI Realtime API
+                // Check if session_url exists in response
+                if (!tokenData.session_url) {
+                    logMessage("❌ トークンレスポンスにsession_urlが含まれていません");
+                    logMessage("📋 トークンレスポンス: " + JSON.stringify(tokenData, null, 2));
+                    throw new Error("トークンレスポンスにsession_urlが含まれていません");
+                }
+                
+                const sessionUrl = tokenData.session_url;
+                logMessage("🌐 セッションURL: " + sessionUrl);
+                logMessage("📤 SDPオファーを送信: " + offer.sdp.substring(0, 100) + "...");
+
+                const sdpResponse = await fetch(sessionUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/sdp',
+                    },
+                    body: offer.sdp
+                });
+
+                logMessage("📥 SDPレスポンスステータス: " + sdpResponse.status + " " + sdpResponse.statusText);
+                
+                if (!sdpResponse.ok) {
+                    const errorText = await sdpResponse.text();
+                    logMessage("❌ SDPエラーレスポンス: " + errorText);
+                    throw new Error(`SDP request failed: ${sdpResponse.status} ${sdpResponse.statusText} - ${errorText}`);
+                }
+
+                const answerSdp = await sdpResponse.text();
+                logMessage("✅ アンサーSDPを受信しました");
+
+                await peerConnection.setRemoteDescription({
+                    type: 'answer',
+                    sdp: answerSdp
+                });
+                logMessage("✅ リモートディスクリプションを設定しました");
+
+            } catch (error) {
+                logMessage("❌ エラー: " + error.message);
+                updateStatus("エラー: " + error.message, "error");
+                console.error(error);
+                document.getElementById("startButton").disabled = false;
+                document.getElementById("stopButton").disabled = true;
+            }
+        }
+
+        function sendTextMessage() {
+            if (!dataChannel || dataChannel.readyState !== 'open') {
+                alert("データチャネルが開いていません。まずセッションを開始してください。");
+                return;
+            }
+
+            const messageInput = document.getElementById("messageInput");
+            const text = messageInput.value.trim();
+            
+            if (!text) {
+                alert("メッセージを入力してください。");
+                return;
+            }
+
+            try {
+                const event = {
+                    type: "conversation.item.create",
+                    item: {
+                        type: "message",
+                        role: "user",
+                        content: [
+                            {
+                                type: "input_text",
+                                text: text,
+                            },
+                        ],
+                    },
+                };
+                
+                logMessage("📤 テキストメッセージを送信: " + text);
+                dataChannel.send(JSON.stringify(event));
+                
+                // Trigger AI response
+                const responseEvent = {
+                    type: "response.create"
+                };
+                dataChannel.send(JSON.stringify(responseEvent));
+                logMessage("📤 response.createイベントを送信しました");
+                
+                messageInput.value = "";
+            } catch (error) {
+                logMessage("❌ メッセージ送信エラー: " + error.message);
+            }
+        }
+
+        function stopSession() {
+            logMessage("🛑 セッションを終了しています...");
+            
+            if (dataChannel) {
+                dataChannel.close();
+                dataChannel = null;
+            }
+            
+            if (peerConnection) {
+                peerConnection.close();
+                peerConnection = null;
+            }
+            
+            if (audioElement) {
+                audioElement.pause();
+                audioElement.srcObject = null;
+                audioElement.remove();
+                audioElement = null;
+            }
+            
+            logMessage("✅ セッションを終了しました");
+            updateStatus("セッション終了", "info");
+            document.getElementById("startButton").disabled = false;
+            document.getElementById("stopButton").disabled = true;
+        }
+
+        // Allow Enter key to send message
+        document.getElementById("messageInput").addEventListener("keypress", function(event) {
+            if (event.key === "Enter") {
+                sendTextMessage();
+            }
+        });
+    </script>
+</body>
+</html>
+

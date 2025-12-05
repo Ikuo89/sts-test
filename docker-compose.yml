@@ -1,0 +1,41 @@
+version: '3.8'
+
+services:
+  backend:
+    build: .
+    container_name: sts-test-backend
+    ports:
+      - "5001:5001"
+    volumes:
+      # Hot reloadのためにコードをマウント
+      - .:/app
+      # Pythonキャッシュはマウントしない
+      - /app/__pycache__
+    environment:
+      - AZURE_RESOURCE=${AZURE_RESOURCE}
+      - MODEL_DEPLOYMENT_NAME=${MODEL_DEPLOYMENT_NAME}
+      - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY}
+      - PORT=5001
+    env_file:
+      - .env
+    command: python app.py
+    restart: unless-stopped
+    networks:
+      - sts-test-network
+
+  frontend:
+    image: nginx:alpine
+    container_name: sts-test-frontend
+    ports:
+      - "8000:80"
+    volumes:
+      - ./index.html:/usr/share/nginx/html/index.html:ro
+    restart: unless-stopped
+    networks:
+      - sts-test-network
+    depends_on:
+      - backend
+
+networks:
+  sts-test-network:
+    driver: bridge

@@ -1,0 +1,66 @@
+[tool.ruff]
+# Ruffのバージョン
+target-version = "py311"
+
+# 行の最大長
+line-length = 120
+
+# 除外するファイル/ディレクトリ
+exclude = [
+    ".git",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "env",
+    ".env",
+    "build",
+    "dist",
+    "*.egg-info",
+]
+
+[tool.ruff.lint]
+# チェックするルールセット
+# E: pycodestyle errors
+# W: pycodestyle warnings
+# F: pyflakes
+# I: isort
+# N: pep8-naming
+# UP: pyupgrade
+# B: flake8-bugbear
+# C4: flake8-comprehensions
+# PIE: flake8-pie
+# T20: flake8-print
+# PT: flake8-pytest-style
+# Q: flake8-quotes
+# RUF: ruff-specific rules
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "N",   # pep8-naming
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+    "C4",  # flake8-comprehensions
+    "PIE", # flake8-pie
+    "T20", # flake8-print
+    "Q",   # flake8-quotes
+    "RUF", # ruff-specific rules
+]
+
+# 無視するルール
+ignore = [
+    "E501",  # 行が長すぎる（blackなどのフォーマッターに任せる）
+    "T201",  # print文の使用（デバッグ用に許可）
+]
+
+[tool.ruff.lint.isort]
+# isortの設定
+known-first-party = ["flask", "flask_cors"]
+
+[tool.ruff.format]
+# フォーマッターの設定
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
