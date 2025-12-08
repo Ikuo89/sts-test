@@ -118,6 +118,8 @@
             margin: 10px 0;
         }
     </style>
+    <!-- Azureデプロイ用の設定ファイル -->
+    <script src="config.js"></script>
 </head>
 
 <body>
@@ -385,11 +387,15 @@
 
                 // Get WebSocket URL from backend
                 logMessage("🔑 WebSocket URLを取得中...");
-                const backendUrl = window.location.hostname === 'localhost'
-                    ? 'http://localhost:5001'
-                    : 'http://backend:5001';
+                // 設定ファイルからバックエンドURLを取得（設定されていない場合はデフォルト値を使用）
+                const backendUrl = window.CONFIG?.BACKEND_URL ||
+                    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+                        ? 'http://localhost:5001'
+                        : window.location.origin);
 
-                const urlResponse = await fetch(`${backendUrl}/websocket-url`, {
+                // Azure Static Web Appsでは /api/ パスが自動的にAzure Functionsにルーティングされる
+                const apiPath = backendUrl.includes('localhost:5001') ? '' : '/api';
+                const urlResponse = await fetch(`${backendUrl}${apiPath}/websocket-url`, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',

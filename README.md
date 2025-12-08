@@ -160,4 +160,33 @@ python -m http.server 8000
 ### WebSocket/WebRTC
 - [WebSocket API (MDN)](https://developer.mozilla.org/ja/docs/Web/API/WebSocket)
 - [WebRTC API (MDN)](https://developer.mozilla.org/ja/docs/Web/API/WebRTC_API)
-# sts-test
+
+## Azureへのデプロイ
+
+このプロジェクトをAzureにデプロイする方法は2つあります：
+
+### 方法1: Azure Static Web Appsのみ（推奨・シンプル）
+
+フロントエンドとバックエンド（Azure Functions）を1つのStatic Web Appにデプロイします。
+
+**クイックスタート:**
+
+1. Azure CLIでログイン: `az login`
+2. Static Web Appを作成（詳細は[AZURE_STATIC_WEB_APPS.md](./AZURE_STATIC_WEB_APPS.md)を参照）
+3. 環境変数を設定
+4. GitHubにプッシュして自動デプロイ
+
+詳細な手順は[AZURE_STATIC_WEB_APPS.md](./AZURE_STATIC_WEB_APPS.md)を参照してください。
+
+### 方法2: Azure Container Apps
+
+バックエンドをContainer Apps、フロントエンドをStatic Web Appsに分離してデプロイします。
+
+**クイックスタート:**
+
+1. Azure CLIでログイン: `az login`
+2. デプロイスクリプトを実行: `./deploy.sh`
+3. バックエンドURLを取得して、`config.js`を更新
+4. フロントエンドをAzure Static Web Appsにデプロイ
+
+詳細な手順は[AZURE_DEPLOYMENT.md](./AZURE_DEPLOYMENT.md)を参照してください。
