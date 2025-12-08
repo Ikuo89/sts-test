@@ -157,6 +157,39 @@
         </div>
 
         <div style="margin-top: 20px;">
+            <h3>音声認識しきい値設定:</h3>
+            <div style="padding: 15px; background-color: #f9f9f9; border-radius: 8px; border: 1px solid #ddd;">
+                <div style="margin-bottom: 10px;">
+                    <label for="voiceThresholdSlider"
+                        style="display: block; font-size: 14px; color: #333; margin-bottom: 8px;">
+                        音声認識しきい値: <span id="voiceThresholdValue" style="font-weight: bold; color: #0078d4;">5%</span>
+                    </label>
+                    <input type="range" id="voiceThresholdSlider" min="0" max="50" value="5" step="0.5"
+                        style="width: 100%; height: 8px; border-radius: 4px; background: #ddd; outline: none;"
+                        oninput="updateVoiceThreshold(this.value)">
+                    <div
+                        style="display: flex; justify-content: space-between; font-size: 11px; color: #999; margin-top: 5px;">
+                        <span>0%</span>
+                        <span>25%</span>
+                        <span>50%</span>
+                    </div>
+                </div>
+                <div
+                    style="font-size: 12px; color: #666; margin-top: 10px; padding: 10px; background-color: #fff; border-radius: 4px; border-left: 3px solid #0078d4;">
+                    <strong>説明:</strong> このしきい値以上の音声レベルが検出された場合のみ、実際の音声データが送信されます。<br>
+                    しきい値未満の場合は無音データを送信して連続ストリームを維持します（APIの要件）。<br>
+                    低い値（0-5%）: 小さな声や遠くの声も認識<br>
+                    中程度（5-15%）: 通常の会話レベル（推奨）<br>
+                    高い値（15%以上）: 大きな声のみ認識（ノイズを除去）
+                </div>
+                <div id="thresholdIndicator"
+                    style="margin-top: 10px; padding: 8px; border-radius: 4px; background-color: #e3f2fd; font-size: 12px; color: #1976d2; border-left: 3px solid #1976d2;">
+                    <span id="thresholdStatusText">現在の音声レベルがしきい値を超えている場合のみ送信されます</span>
+                </div>
+            </div>
+        </div>
+
+        <div style="margin-top: 20px;">
             <h3>マイク状態:</h3>
             <div id="micStatusContainer"
                 style="padding: 15px; background-color: #f0f0f0; border-radius: 8px; margin-bottom: 10px;">
@@ -219,10 +252,15 @@
         let audioDataCount = 0;
         let lastAudioDataTime = 0;
         let currentResponseId = null; // 進行中のレスポンスIDを追跡
+        let voiceThreshold = 0.05; // 音声認識しきい値（デフォルト: 5% = 0.05）
+        let isAboveThreshold = false; // 現在の音声レベルがしきい値を超えているか
 
         // Test microphone on page load
         window.addEventListener('DOMContentLoaded', () => {
             checkMicrophoneAvailability();
+            loadInputsFromLocalStorage();
+            setupInputSaveListeners();
+            loadVoiceThresholdFromLocalStorage();
         });
 
         async function checkMicrophoneAvailability() {
@@ -789,14 +827,26 @@
                     audioPeakLevel = max;
 
 
-                    // Only send audio data if recording and websocket is open
+                    // Check if audio level is above threshold
+                    isAboveThreshold = avgLevel >= voiceThreshold;
+                    updateThresholdIndicator(isAboveThreshold, avgLevel);
+
+                    // Always send audio data to maintain continuous stream (Azure OpenAI Realtime API expects continuous stream)
+                    // If below threshold, send silence (zero audio) to maintain stream continuity
                     if (isRecording && websocket && websocket.readyState === WebSocket.OPEN) {
                         const pcm16 = new Int16Array(inputData.length);
 
-                        // Convert Float32 to PCM16
-                        for (let i = 0; i < inputData.length; i++) {
-                            const s = Math.max(-1, Math.min(1, inputData[i]));
-                            pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+                        if (isAboveThreshold) {
+                            // Send actual audio data when above threshold
+                            for (let i = 0; i < inputData.length; i++) {
+                                const s = Math.max(-1, Math.min(1, inputData[i]));
+                                pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+                            }
+                        } else {
+                            // Send silence (zero) when below threshold to maintain stream continuity
+                            for (let i = 0; i < inputData.length; i++) {
+                                pcm16[i] = 0;
+                            }
                         }
 
                         // Convert to base64
@@ -806,7 +856,7 @@
                         audioDataCount++;
                         const currentTime = Date.now();
                         lastAudioDataTime = currentTime;
-                        updateAudioDataInfo(base64Audio.length, audioDataCount);
+                        updateAudioDataInfo(base64Audio.length, audioDataCount, isAboveThreshold);
 
                         // Send audio data continuously (Azure OpenAI Realtime API expects continuous stream)
                         try {
@@ -894,17 +944,32 @@
                             audioInputLevel = sum / inputData.length;
                             audioPeakLevel = max;
 
-                            // Only send audio data if recording and websocket is open
+                            // Check if audio level is above threshold
+                            isAboveThreshold = audioInputLevel >= voiceThreshold;
+                            updateThresholdIndicator(isAboveThreshold, audioInputLevel);
+
+                            // Always send audio data to maintain continuous stream (Azure OpenAI Realtime API expects continuous stream)
+                            // If below threshold, send silence (zero audio) to maintain stream continuity
                             if (isRecording && websocket && websocket.readyState === WebSocket.OPEN) {
                                 const pcm16 = new Int16Array(inputData.length);
-                                for (let i = 0; i < inputData.length; i++) {
-                                    const s = Math.max(-1, Math.min(1, inputData[i]));
-                                    pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+
+                                if (isAboveThreshold) {
+                                    // Send actual audio data when above threshold
+                                    for (let i = 0; i < inputData.length; i++) {
+                                        const s = Math.max(-1, Math.min(1, inputData[i]));
+                                        pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+                                    }
+                                } else {
+                                    // Send silence (zero) when below threshold to maintain stream continuity
+                                    for (let i = 0; i < inputData.length; i++) {
+                                        pcm16[i] = 0;
+                                    }
                                 }
+
                                 const base64Audio = btoa(String.fromCharCode(...new Uint8Array(pcm16.buffer)));
                                 audioDataCount++;
                                 lastAudioDataTime = Date.now();
-                                updateAudioDataInfo(base64Audio.length, audioDataCount);
+                                updateAudioDataInfo(base64Audio.length, audioDataCount, isAboveThreshold);
                                 sendEvent({
                                     type: "input_audio_buffer.append",
                                     audio: base64Audio
@@ -1049,13 +1114,13 @@
             }
         }
 
-        function updateAudioDataInfo(dataSize, count) {
+        function updateAudioDataInfo(dataSize, count, isAboveThreshold = true) {
             const audioDataInfo = document.getElementById("audioDataInfo");
             if (audioDataInfo) {
                 const timeSinceLastData = Date.now() - lastAudioDataTime;
-                const status = timeSinceLastData < 200 ? "送信中" : "停止";
+                const status = timeSinceLastData < 200 ? (isAboveThreshold ? "送信中" : "無音送信中") : "停止";
                 audioDataInfo.textContent = `${status} (${count}回, ${dataSize} bytes)`;
-                audioDataInfo.style.color = timeSinceLastData < 200 ? "#4CAF50" : "#999";
+                audioDataInfo.style.color = timeSinceLastData < 200 ? (isAboveThreshold ? "#4CAF50" : "#FFC107") : "#999";
             }
         }
 
@@ -1216,6 +1281,109 @@
                     instructions: newPrompt
                 }
             });
+        }
+
+        // localStorage関連の関数
+        function loadInputsFromLocalStorage() {
+            try {
+                const initialMessage = localStorage.getItem('initialMessage');
+                const systemPrompt = localStorage.getItem('systemPrompt');
+
+                if (initialMessage !== null) {
+                    document.getElementById("initialMessageInput").value = initialMessage;
+                }
+
+                if (systemPrompt !== null) {
+                    document.getElementById("systemPromptInput").value = systemPrompt;
+                }
+            } catch (error) {
+                console.error("localStorageからの読み込みエラー:", error);
+            }
+        }
+
+        function saveInputToLocalStorage(key, value) {
+            try {
+                localStorage.setItem(key, value);
+            } catch (error) {
+                console.error("localStorageへの保存エラー:", error);
+            }
+        }
+
+        function setupInputSaveListeners() {
+            const initialMessageInput = document.getElementById("initialMessageInput");
+            const systemPromptInput = document.getElementById("systemPromptInput");
+            const voiceThresholdSlider = document.getElementById("voiceThresholdSlider");
+
+            // 初期メッセージ入力フィールドの変更を監視
+            initialMessageInput.addEventListener('input', (e) => {
+                saveInputToLocalStorage('initialMessage', e.target.value);
+            });
+
+            // システムプロンプト入力フィールドの変更を監視
+            systemPromptInput.addEventListener('input', (e) => {
+                saveInputToLocalStorage('systemPrompt', e.target.value);
+            });
+
+            // 音声認識しきい値スライダーの変更を監視
+            if (voiceThresholdSlider) {
+                voiceThresholdSlider.addEventListener('input', (e) => {
+                    updateVoiceThreshold(e.target.value);
+                });
+            }
+        }
+
+        function updateVoiceThreshold(value) {
+            voiceThreshold = parseFloat(value) / 100; // パーセンテージを0-1の範囲に変換
+            const thresholdValueElement = document.getElementById("voiceThresholdValue");
+            if (thresholdValueElement) {
+                thresholdValueElement.textContent = value + "%";
+            }
+            saveInputToLocalStorage('voiceThreshold', value);
+            logMessage(`🔊 音声認識しきい値を ${value}% に設定しました`);
+        }
+
+        function loadVoiceThresholdFromLocalStorage() {
+            try {
+                const savedThreshold = localStorage.getItem('voiceThreshold');
+                if (savedThreshold !== null) {
+                    const thresholdValue = parseFloat(savedThreshold);
+                    voiceThreshold = thresholdValue / 100; // パーセンテージを0-1の範囲に変換
+                    const slider = document.getElementById("voiceThresholdSlider");
+                    const valueDisplay = document.getElementById("voiceThresholdValue");
+                    if (slider) {
+                        slider.value = thresholdValue;
+                    }
+                    if (valueDisplay) {
+                        valueDisplay.textContent = thresholdValue + "%";
+                    }
+                }
+            } catch (error) {
+                console.error("localStorageからの音声認識しきい値読み込みエラー:", error);
+            }
+        }
+
+        function updateThresholdIndicator(isAbove, currentLevel) {
+            const thresholdIndicator = document.getElementById("thresholdIndicator");
+            const thresholdStatusText = document.getElementById("thresholdStatusText");
+
+            if (!thresholdIndicator || !thresholdStatusText) {
+                return;
+            }
+
+            const currentLevelPercent = (currentLevel * 100).toFixed(1);
+            const thresholdPercent = (voiceThreshold * 100).toFixed(1);
+
+            if (isAbove) {
+                thresholdIndicator.style.backgroundColor = "#d4edda";
+                thresholdIndicator.style.borderLeft = "3px solid #28a745";
+                thresholdStatusText.textContent = `✅ 音声検出中 (${currentLevelPercent}% ≥ ${thresholdPercent}%) - 音声データを送信しています`;
+                thresholdStatusText.style.color = "#155724";
+            } else {
+                thresholdIndicator.style.backgroundColor = "#fff3cd";
+                thresholdIndicator.style.borderLeft = "3px solid #ffc107";
+                thresholdStatusText.textContent = `⏸️ 音声レベル不足 (${currentLevelPercent}% < ${thresholdPercent}%) - 無音データを送信しています（ストリーム維持）`;
+                thresholdStatusText.style.color = "#856404";
+            }
         }
     </script>
 </body>

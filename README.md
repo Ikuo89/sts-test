@@ -142,6 +142,22 @@ python -m http.server 8000
 
 ## 参考資料
 
+### Azure OpenAI Realtime API
 - [WebRTC経由でGPT Realtime APIを使用する](https://learn.microsoft.com/ja-jp/azure/ai-foundry/openai/how-to/realtime-audio-webrtc?view=foundry-classic)
 - [Azure OpenAI ドキュメント](https://learn.microsoft.com/ja-jp/azure/ai-foundry/openai/)
+- [Azure OpenAI Realtime API 概要](https://learn.microsoft.com/ja-jp/azure/ai-foundry/openai/concepts/realtime-api?view=foundry-classic)
+- [Azure OpenAI Realtime API リファレンス](https://learn.microsoft.com/ja-jp/azure/ai-foundry/openai/reference/realtime-api?view=foundry-classic)
+
+### OpenAI Realtime API (ネイティブ版 - 参考)
+- [OpenAI Realtime API ドキュメント](https://platform.openai.com/docs/guides/realtime)
+- [OpenAI Realtime API サーバー制御 (Sideband Connections)](https://platform.openai.com/docs/guides/realtime-server-controls)
+- [OpenAI Realtime API リファレンス](https://platform.openai.com/docs/api-reference/realtime)
+
+### 認証とセキュリティ
+- [Azure Identity ドキュメント](https://learn.microsoft.com/ja-jp/python/api/azure-identity/azure.identity.defaultazurecredential)
+- [Azure OpenAI 認証](https://learn.microsoft.com/ja-jp/azure/ai-foundry/openai/how-to/authentication?view=foundry-classic)
+
+### WebSocket/WebRTC
+- [WebSocket API (MDN)](https://developer.mozilla.org/ja/docs/Web/API/WebSocket)
+- [WebRTC API (MDN)](https://developer.mozilla.org/ja/docs/Web/API/WebRTC_API)
 # sts-test
