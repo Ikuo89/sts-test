@@ -42,4 +42,8 @@ env/
 .DS_Store
 Thumbs.db
 
+# Prompts
+prompts/*
+!prompts/.gitkeep
+
 

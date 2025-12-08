@@ -256,6 +256,7 @@
         let currentResponseId = null; // 進行中のレスポンスIDを追跡
         let voiceThreshold = 0.05; // 音声認識しきい値（デフォルト: 5% = 0.05）
         let isAboveThreshold = false; // 現在の音声レベルがしきい値を超えているか
+        let belowThresholdTime = null; // しきい値を下回った時刻（ミリ秒）
 
         // Test microphone on page load
         window.addEventListener('DOMContentLoaded', () => {
@@ -951,22 +952,38 @@
                             audioPeakLevel = max;
 
                             // Check if audio level is above threshold
+                            const currentTime = Date.now();
+                            const wasAboveThreshold = isAboveThreshold;
                             isAboveThreshold = audioInputLevel >= voiceThreshold;
+
+                            // しきい値を下回った時刻を記録
+                            if (!isAboveThreshold && wasAboveThreshold) {
+                                belowThresholdTime = currentTime;
+                            }
+                            // しきい値を超えた場合は記録をリセット
+                            if (isAboveThreshold) {
+                                belowThresholdTime = null;
+                            }
+
+                            // しきい値を下回ってから1秒以内かどうかを判定
+                            const shouldSendAudio = isAboveThreshold ||
+                                (belowThresholdTime !== null && (currentTime - belowThresholdTime) < 1000);
+
                             updateThresholdIndicator(isAboveThreshold, audioInputLevel);
 
                             // Always send audio data to maintain continuous stream (Azure OpenAI Realtime API expects continuous stream)
-                            // If below threshold, send silence (zero audio) to maintain stream continuity
+                            // If below threshold for more than 1 second, send silence (zero audio) to maintain stream continuity
                             if (isRecording && websocket && websocket.readyState === WebSocket.OPEN) {
                                 const pcm16 = new Int16Array(inputData.length);
 
-                                if (isAboveThreshold) {
-                                    // Send actual audio data when above threshold
+                                if (shouldSendAudio) {
+                                    // Send actual audio data when above threshold or within 1 second after going below threshold
                                     for (let i = 0; i < inputData.length; i++) {
                                         const s = Math.max(-1, Math.min(1, inputData[i]));
                                         pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
                                     }
                                 } else {
-                                    // Send silence (zero) when below threshold to maintain stream continuity
+                                    // Send silence (zero) when below threshold for more than 1 second to maintain stream continuity
                                     for (let i = 0; i < inputData.length; i++) {
                                         pcm16[i] = 0;
                                     }
@@ -975,7 +992,7 @@
                                 const base64Audio = btoa(String.fromCharCode(...new Uint8Array(pcm16.buffer)));
                                 audioDataCount++;
                                 lastAudioDataTime = Date.now();
-                                updateAudioDataInfo(base64Audio.length, audioDataCount, isAboveThreshold);
+                                updateAudioDataInfo(base64Audio.length, audioDataCount, shouldSendAudio);
                                 sendEvent({
                                     type: "input_audio_buffer.append",
                                     audio: base64Audio
