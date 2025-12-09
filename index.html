@@ -159,6 +159,48 @@
         </div>
 
         <div style="margin-top: 20px;">
+            <h3>割り込み発話設定:</h3>
+            <div style="padding: 15px; background-color: #f9f9f9; border-radius: 8px; border: 1px solid #ddd;">
+                <label style="display: flex; align-items: center; cursor: pointer;">
+                    <input type="checkbox" id="interruptionEnabled" checked
+                        style="width: 18px; height: 18px; margin-right: 10px; cursor: pointer;">
+                    <span style="font-size: 14px; color: #333;">
+                        ユーザーが話し始めたときにアシスタントの案内を自動的に中止する
+                    </span>
+                </label>
+                <div
+                    style="font-size: 12px; color: #666; margin-top: 10px; padding: 10px; background-color: #fff; border-radius: 4px; border-left: 3px solid #0078d4;">
+                    <strong>説明:</strong> この機能を有効にすると、アシスタントが話している最中にユーザーが話し始めた場合、自動的にアシスタントの応答が中断されます。<br>
+                    無効にすると、ユーザーが話し始めてもアシスタントは話し続けます。
+                </div>
+            </div>
+        </div>
+
+        <div style="margin-top: 20px;">
+            <h3>ノイズ軽減設定:</h3>
+            <div style="padding: 15px; background-color: #f9f9f9; border-radius: 8px; border: 1px solid #ddd;">
+                <label style="display: flex; align-items: center; cursor: pointer; margin-bottom: 10px;">
+                    <input type="checkbox" id="noiseGateEnabled" checked
+                        style="width: 18px; height: 18px; margin-right: 10px; cursor: pointer;">
+                    <span style="font-size: 14px; color: #333;">
+                        ノイズゲートを有効にする（高周波ノイズを除去）
+                    </span>
+                </label>
+                <label style="display: flex; align-items: center; cursor: pointer;">
+                    <input type="checkbox" id="adaptiveNoiseGateEnabled" checked
+                        style="width: 18px; height: 18px; margin-right: 10px; cursor: pointer;">
+                    <span style="font-size: 14px; color: #333;">
+                        適応的ノイズゲート（背景ノイズを自動検出して調整）
+                    </span>
+                </label>
+                <div
+                    style="font-size: 12px; color: #666; margin-top: 10px; padding: 10px; background-color: #fff; border-radius: 4px; border-left: 3px solid #0078d4;">
+                    <strong>説明:</strong> ノイズゲートは高周波ノイズを除去します。適応的ノイズゲートは背景ノイズレベルを自動的に検出し、それに基づいて閾値を調整します。
+                </div>
+            </div>
+        </div>
+
+        <div style="margin-top: 20px;">
             <h3>音声認識しきい値設定:</h3>
             <div style="padding: 15px; background-color: #f9f9f9; border-radius: 8px; border: 1px solid #ddd;">
                 <div style="margin-bottom: 10px;">
@@ -228,11 +270,6 @@
         </div>
 
         <div style="margin-top: 20px;">
-            <h3>受信オーディオ:</h3>
-            <audio id="audioOutput" controls></audio>
-        </div>
-
-        <div style="margin-top: 20px;">
             <h3>ログ:</h3>
             <div id="logContainer"></div>
         </div>
@@ -256,7 +293,19 @@
         let currentResponseId = null; // 進行中のレスポンスIDを追跡
         let voiceThreshold = 0.05; // 音声認識しきい値（デフォルト: 5% = 0.05）
         let isAboveThreshold = false; // 現在の音声レベルがしきい値を超えているか
+        let previousIsAboveThreshold = false; // 前回の音声レベルがしきい値を超えていたか
+        let aboveThresholdStartTime = null; // 閾値を超え始めた時刻（ミリ秒）
+        let interruptionTriggered = false; // 割り込み処理が既に実行されたか（重複実行を防ぐ）
         let belowThresholdTime = null; // しきい値を下回った時刻（ミリ秒）
+        const INTERRUPTION_DURATION_MS = 1500; // 案内を停止するために必要な閾値超過時間（1.5秒）
+
+        // ノイズ軽減関連
+        let inputFilterNode = null; // 入力音声のローパスフィルタ
+        let noiseGateEnabled = true; // ノイズゲート有効化フラグ
+        let adaptiveNoiseGateEnabled = true; // 適応的ノイズゲート有効化フラグ
+        let backgroundNoiseLevel = 0.01; // 背景ノイズレベル（動的に更新）
+        let noiseLevelSamples = []; // ノイズレベルサンプル（背景ノイズ推定用）
+        const MAX_NOISE_SAMPLES = 100; // 背景ノイズ推定に使用するサンプル数
 
         // Test microphone on page load
         window.addEventListener('DOMContentLoaded', () => {
@@ -264,6 +313,7 @@
             loadInputsFromLocalStorage();
             setupInputSaveListeners();
             loadVoiceThresholdFromLocalStorage();
+            loadNoiseGateSettingsFromLocalStorage();
         });
 
         async function checkMicrophoneAvailability() {
@@ -525,8 +575,12 @@
 
                 case "input_audio_buffer.speech_started":
                     logMessage("🎤 ユーザーが話し始めました");
-                    // ユーザーが話し始めた場合、サーバーが自動的にレスポンスをキャンセルする
-                    // このイベントを受け取ったら、オーディオ再生を停止する準備をする
+                    // 割り込み発話が有効な場合、レスポンスをキャンセル（音声停止も含む）
+                    const interruptionEnabled = document.getElementById("interruptionEnabled").checked;
+                    if (interruptionEnabled) {
+                        logMessage("🛑 割り込み発話: アシスタントの応答を中断します");
+                        cancelResponse();
+                    }
                     break;
 
                 case "conversation.item.input_audio_transcription.completed":
@@ -538,6 +592,12 @@
                 case "response.created":
                     currentResponseId = message.response?.id || null;
                     logMessage("✅ レスポンス作成開始: " + currentResponseId);
+                    // 音声停止フラグをリセット（新しいレスポンスの音声を再生可能にする）
+                    shouldStopAudio = false;
+                    // GainNodeの音量を元に戻す（新しいレスポンスの音声を再生可能にする）
+                    if (outputGainNode && audioContext) {
+                        outputGainNode.gain.setValueAtTime(1.0, audioContext.currentTime);
+                    }
                     // 応答停止ボタンを有効化
                     document.getElementById("cancelButton").disabled = false;
                     break;
@@ -593,9 +653,8 @@
 
                 case "response.cancelled":
                     logMessage("🛑 レスポンスがキャンセルされました");
-                    // オーディオバッファをクリア
-                    audioBuffer = new Uint8Array(0);
-                    nextPlayTime = 0;
+                    // 音声を停止
+                    stopAudioPlayback();
                     // 応答停止ボタンを無効化
                     currentResponseId = null;
                     document.getElementById("cancelButton").disabled = true;
@@ -603,8 +662,16 @@
                     break;
 
                 case "error":
-                    logMessage("❌ エラー: " + JSON.stringify(message, null, 2));
-                    updateStatus("エラーが発生しました", "error");
+                    // response_cancel_not_activeエラーは警告として扱う（致命的ではない）
+                    if (message.error?.code === "response_cancel_not_active") {
+                        logMessage("⚠️ 警告: " + (message.error?.message || "キャンセルしようとしたが、アクティブなレスポンスが見つかりませんでした"));
+                        // このエラーは無視して良い（既にレスポンスが完了している可能性がある）
+                        currentResponseId = null;
+                        document.getElementById("cancelButton").disabled = true;
+                    } else {
+                        logMessage("❌ エラー: " + JSON.stringify(message, null, 2));
+                        updateStatus("エラーが発生しました", "error");
+                    }
                     break;
             }
         }
@@ -614,8 +681,15 @@
         let isPlayingAudio = false;
         let nextPlayTime = 0;
         let audioContextSampleRate = 24000;
+        let shouldStopAudio = false; // 音声再生を停止するフラグ
+        let outputGainNode = null; // 音声出力の音量制御用GainNode
 
         function handleAudioDelta(base64Audio) {
+            // 音声停止フラグが立っている場合は、新しい音声データを処理しない
+            if (shouldStopAudio) {
+                return;
+            }
+
             // Decode base64 audio and add to buffer
             try {
                 if (!base64Audio || base64Audio.length === 0) {
@@ -645,16 +719,26 @@
         }
 
         async function scheduleAudioPlayback() {
-            if (!audioContext) {
-                audioContext = new (window.AudioContext || window.webkitAudioContext)({
-                    sampleRate: 24000 // GPT Realtime API uses 24kHz
-                });
-                audioContextSampleRate = audioContext.sampleRate;
+            // 音声停止フラグが立っている場合は、再生しない
+            if (shouldStopAudio) {
+                audioBuffer = new Uint8Array(0);
+                nextPlayTime = 0;
+                isPlayingAudio = false;
+                // GainNodeを確実に初期化して、音量を0にする
+                try {
+                    const gainNode = ensureOutputGainNode();
+                    if (gainNode && audioContext) {
+                        gainNode.gain.cancelScheduledValues(audioContext.currentTime);
+                        gainNode.gain.setValueAtTime(0, audioContext.currentTime);
+                    }
+                } catch (error) {
+                    console.error("音声停止エラー:", error);
+                }
+                return;
             }
 
-            if (audioContext.state === 'suspended') {
-                await audioContext.resume();
-            }
+            // GainNodeを確実に初期化（audioContextも含めて）
+            ensureOutputGainNode();
 
             // より大きなチャンクサイズを使用（200ms = 9600 bytes）
             const minChunkSize = 9600; // 24000 * 0.2 * 2 bytes
@@ -671,7 +755,7 @@
             }
 
             try {
-                while (audioBuffer.length >= minChunkSize) {
+                while (audioBuffer.length >= minChunkSize && !shouldStopAudio) {
                     // 200msのチャンクを取得
                     const chunkSize = minChunkSize;
                     const chunk = audioBuffer.slice(0, chunkSize);
@@ -692,7 +776,8 @@
                     // オーディオソースを作成してキューイング
                     const source = audioContext.createBufferSource();
                     source.buffer = audioBufferNode;
-                    source.connect(audioContext.destination);
+                    // GainNode経由で接続（音量制御のため）
+                    source.connect(outputGainNode);
 
                     // 正確なタイミングで再生
                     source.start(nextPlayTime);
@@ -709,13 +794,29 @@
         }
 
         async function playRemainingAudio() {
-            if (!audioContext || audioBuffer.length === 0) {
+            // 音声停止フラグが立っている場合は、再生しない
+            if (shouldStopAudio) {
+                audioBuffer = new Uint8Array(0);
+                nextPlayTime = 0;
+                // GainNodeを確実に初期化して、音量を0にする
+                try {
+                    const gainNode = ensureOutputGainNode();
+                    if (gainNode && audioContext) {
+                        gainNode.gain.cancelScheduledValues(audioContext.currentTime);
+                        gainNode.gain.setValueAtTime(0, audioContext.currentTime);
+                    }
+                } catch (error) {
+                    console.error("音声停止エラー:", error);
+                }
                 return;
             }
 
-            if (audioContext.state === 'suspended') {
-                await audioContext.resume();
+            if (audioBuffer.length === 0) {
+                return;
             }
+
+            // GainNodeを確実に初期化（audioContextも含めて）
+            ensureOutputGainNode();
 
             // 残りのバッファをすべて再生
             try {
@@ -733,7 +834,8 @@
 
                     const source = audioContext.createBufferSource();
                     source.buffer = audioBufferNode;
-                    source.connect(audioContext.destination);
+                    // GainNode経由で接続（音量制御のため）
+                    source.connect(outputGainNode);
 
                     // 現在のキューに追加
                     const currentTime = audioContext.currentTime;
@@ -800,11 +902,27 @@
                 // Create MediaStreamAudioSourceNode
                 const source = audioContext.createMediaStreamSource(mediaStream);
 
+                // Create BiquadFilterNode for noise reduction (low-pass filter)
+                // 高周波ノイズを除去するローパスフィルタ
+                if (noiseGateEnabled) {
+                    inputFilterNode = audioContext.createBiquadFilter();
+                    inputFilterNode.type = 'lowpass';
+                    inputFilterNode.frequency.value = 8000; // 8kHz以下を通す（人間の声は約300Hz-3.4kHz）
+                    inputFilterNode.Q.value = 1;
+                    source.connect(inputFilterNode);
+                } else {
+                    inputFilterNode = null;
+                }
+
                 // Create AnalyserNode for audio level monitoring
                 analyserNode = audioContext.createAnalyser();
                 analyserNode.fftSize = 256;
                 analyserNode.smoothingTimeConstant = 0.8;
-                source.connect(analyserNode);
+                if (inputFilterNode) {
+                    inputFilterNode.connect(analyserNode);
+                } else {
+                    source.connect(analyserNode);
+                }
 
                 // Start monitoring audio level
                 startAudioLevelMonitoring();
@@ -833,10 +951,72 @@
                     audioInputLevel = avgLevel;
                     audioPeakLevel = max;
 
+                    // 適応的ノイズゲート: 背景ノイズレベルを自動検出
+                    if (adaptiveNoiseGateEnabled) {
+                        // 低いレベルの音声を背景ノイズとして記録
+                        if (avgLevel < voiceThreshold * 2) {
+                            noiseLevelSamples.push(avgLevel);
+                            if (noiseLevelSamples.length > MAX_NOISE_SAMPLES) {
+                                noiseLevelSamples.shift(); // 古いサンプルを削除
+                            }
+
+                            // 背景ノイズレベルを計算（中央値または平均値）
+                            if (noiseLevelSamples.length >= 10) {
+                                const sorted = [...noiseLevelSamples].sort((a, b) => a - b);
+                                const median = sorted[Math.floor(sorted.length / 2)];
+                                backgroundNoiseLevel = median * 1.5; // 背景ノイズの1.5倍を閾値として使用
+
+                                // 動的に閾値を調整（背景ノイズ + マージン）
+                                const adaptiveThreshold = Math.max(backgroundNoiseLevel * 2, voiceThreshold);
+                                // ただし、元の閾値から大きく外れないように制限
+                                const finalThreshold = Math.min(adaptiveThreshold, voiceThreshold * 3);
+
+                                // 実際の判定には元の閾値を使用（UI表示用に適応的閾値を計算）
+                            }
+                        }
+                    }
+
+                    // ノイズゲート適用: 適応的閾値または固定閾値を使用
+                    let effectiveThreshold = voiceThreshold;
+                    if (adaptiveNoiseGateEnabled && noiseLevelSamples.length >= 10) {
+                        effectiveThreshold = Math.max(backgroundNoiseLevel * 2, voiceThreshold);
+                        effectiveThreshold = Math.min(effectiveThreshold, voiceThreshold * 3);
+                    }
 
                     // Check if audio level is above threshold
-                    isAboveThreshold = avgLevel >= voiceThreshold;
+                    isAboveThreshold = avgLevel >= effectiveThreshold;
                     updateThresholdIndicator(isAboveThreshold, avgLevel);
+
+                    // 閾値を超え始めた瞬間に時刻を記録
+                    if (!previousIsAboveThreshold && isAboveThreshold) {
+                        aboveThresholdStartTime = Date.now();
+                        interruptionTriggered = false; // 新しい閾値超過開始時にリセット
+                    }
+
+                    // 閾値を下回った場合は時刻をリセット
+                    if (previousIsAboveThreshold && !isAboveThreshold) {
+                        aboveThresholdStartTime = null;
+                        interruptionTriggered = false;
+                    }
+
+                    // 一定期間（1.5秒）閾値を超え続けた場合にのみ、案内を停止
+                    if (isAboveThreshold && aboveThresholdStartTime !== null && !interruptionTriggered) {
+                        const elapsedTime = Date.now() - aboveThresholdStartTime;
+                        if (elapsedTime >= INTERRUPTION_DURATION_MS) {
+                            // 割り込み発話が有効な場合、停止（レスポンスIDの有無に関わらず音声を停止）
+                            const interruptionEnabled = document.getElementById("interruptionEnabled")?.checked;
+                            if (interruptionEnabled) {
+                                logMessage(`🛑 ユーザー発話検知（${(elapsedTime / 1000).toFixed(1)}秒）: 案内を停止します`);
+                                // レスポンスをキャンセル（音声停止も含む）
+                                cancelResponse();
+                                // 重複実行を防ぐ
+                                interruptionTriggered = true;
+                            }
+                        }
+                    }
+
+                    // 前回の状態を更新
+                    previousIsAboveThreshold = isAboveThreshold;
 
                     // Always send audio data to maintain continuous stream (Azure OpenAI Realtime API expects continuous stream)
                     // If below threshold, send silence (zero audio) to maintain stream continuity
@@ -878,7 +1058,13 @@
                     }
                 };
 
-                source.connect(audioProcessor);
+                // Connect source to processor (via filter if enabled)
+                if (inputFilterNode) {
+                    inputFilterNode.connect(audioProcessor);
+                } else {
+                    source.connect(audioProcessor);
+                }
+
                 // Note: ScriptProcessorNode needs to be connected to something to work
                 // Connect to a dummy GainNode (volume 0) to avoid feedback but keep processor active
                 dummyGainNode = audioContext.createGain();
@@ -926,10 +1112,26 @@
                             });
                         }
                         const source = audioContext.createMediaStreamSource(mediaStream);
+
+                        // Create BiquadFilterNode for noise reduction (low-pass filter)
+                        if (noiseGateEnabled) {
+                            inputFilterNode = audioContext.createBiquadFilter();
+                            inputFilterNode.type = 'lowpass';
+                            inputFilterNode.frequency.value = 8000;
+                            inputFilterNode.Q.value = 1;
+                            source.connect(inputFilterNode);
+                        } else {
+                            inputFilterNode = null;
+                        }
+
                         analyserNode = audioContext.createAnalyser();
                         analyserNode.fftSize = 256;
                         analyserNode.smoothingTimeConstant = 0.8;
-                        source.connect(analyserNode);
+                        if (inputFilterNode) {
+                            inputFilterNode.connect(analyserNode);
+                        } else {
+                            source.connect(analyserNode);
+                        }
                         startAudioLevelMonitoring();
                         const bufferSize = 4096;
                         audioProcessor = audioContext.createScriptProcessor(bufferSize, 1, 1);
@@ -948,13 +1150,37 @@
                                 sum += abs;
                                 max = Math.max(max, abs);
                             }
-                            audioInputLevel = sum / inputData.length;
+                            const avgLevel = sum / inputData.length;
+                            audioInputLevel = avgLevel;
                             audioPeakLevel = max;
+
+                            // 適応的ノイズゲート: 背景ノイズレベルを自動検出
+                            if (adaptiveNoiseGateEnabled) {
+                                if (avgLevel < voiceThreshold * 2) {
+                                    noiseLevelSamples.push(avgLevel);
+                                    if (noiseLevelSamples.length > MAX_NOISE_SAMPLES) {
+                                        noiseLevelSamples.shift();
+                                    }
+
+                                    if (noiseLevelSamples.length >= 10) {
+                                        const sorted = [...noiseLevelSamples].sort((a, b) => a - b);
+                                        const median = sorted[Math.floor(sorted.length / 2)];
+                                        backgroundNoiseLevel = median * 1.5;
+                                    }
+                                }
+                            }
+
+                            // ノイズゲート適用: 適応的閾値または固定閾値を使用
+                            let effectiveThreshold = voiceThreshold;
+                            if (adaptiveNoiseGateEnabled && noiseLevelSamples.length >= 10) {
+                                effectiveThreshold = Math.max(backgroundNoiseLevel * 2, voiceThreshold);
+                                effectiveThreshold = Math.min(effectiveThreshold, voiceThreshold * 3);
+                            }
 
                             // Check if audio level is above threshold
                             const currentTime = Date.now();
                             const wasAboveThreshold = isAboveThreshold;
-                            isAboveThreshold = audioInputLevel >= voiceThreshold;
+                            isAboveThreshold = avgLevel >= effectiveThreshold;
 
                             // しきい値を下回った時刻を記録
                             if (!isAboveThreshold && wasAboveThreshold) {
@@ -999,7 +1225,12 @@
                                 });
                             }
                         };
-                        source.connect(audioProcessor);
+                        // Connect source to processor (via filter if enabled)
+                        if (inputFilterNode) {
+                            inputFilterNode.connect(audioProcessor);
+                        } else {
+                            source.connect(audioProcessor);
+                        }
                         // Connect processor to dummy gain to keep it active
                         dummyGainNode = audioContext.createGain();
                         dummyGainNode.gain.value = 0;
@@ -1056,6 +1287,11 @@
                 analyserNode = null;
             }
 
+            if (inputFilterNode) {
+                inputFilterNode.disconnect();
+                inputFilterNode = null;
+            }
+
             if (animationFrameId) {
                 cancelAnimationFrame(animationFrameId);
                 animationFrameId = null;
@@ -1065,6 +1301,13 @@
             audioInputLevel = 0;
             audioPeakLevel = 0;
             audioDataCount = 0;
+            isAboveThreshold = false;
+            previousIsAboveThreshold = false; // 前回の状態もリセット
+            aboveThresholdStartTime = null; // 閾値超過開始時刻もリセット
+            interruptionTriggered = false; // 割り込み処理フラグもリセット
+            shouldStopAudio = false; // 音声停止フラグもリセット
+            noiseLevelSamples = []; // ノイズレベルサンプルをリセット
+            backgroundNoiseLevel = 0.01; // 背景ノイズレベルをリセット
             updateMicStatus("マイク停止", false);
             updateAudioLevel(0);
             updateMicName("-");
@@ -1220,35 +1463,90 @@
             }
         }
 
+        function ensureOutputGainNode() {
+            // audioContextが存在しない場合は作成
+            if (!audioContext) {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)({
+                    sampleRate: 24000
+                });
+                audioContextSampleRate = audioContext.sampleRate;
+            }
+
+            // audioContextがsuspendedの場合はresume
+            if (audioContext.state === 'suspended') {
+                audioContext.resume();
+            }
+
+            // GainNodeが存在しない場合は作成
+            if (!outputGainNode) {
+                outputGainNode = audioContext.createGain();
+                outputGainNode.gain.value = 1.0;
+                outputGainNode.connect(audioContext.destination);
+                logMessage("🔊 GainNodeを作成しました");
+            }
+
+            return outputGainNode;
+        }
+
+        function stopAudioPlayback() {
+            // 音声再生を即座に停止（レスポンスIDの有無に関わらず実行）
+            shouldStopAudio = true;
+            audioBuffer = new Uint8Array(0);
+            nextPlayTime = 0;
+            isPlayingAudio = false;
+
+            // GainNodeを確実に初期化して、音量を0にする
+            try {
+                const gainNode = ensureOutputGainNode();
+                if (gainNode && audioContext) {
+                    gainNode.gain.cancelScheduledValues(audioContext.currentTime);
+                    gainNode.gain.setValueAtTime(0, audioContext.currentTime);
+                    logMessage("🔇 音声出力を停止しました (gain: " + gainNode.gain.value + ")");
+                } else {
+                    logMessage("⚠️ GainNodeまたはaudioContextが存在しません");
+                }
+            } catch (error) {
+                logMessage("❌ 音声停止エラー: " + error.message);
+                console.error("音声停止エラー詳細:", error);
+            }
+        }
+
         function cancelResponse() {
+            // 音声を常に停止（レスポンスIDの有無に関わらず）
+            stopAudioPlayback();
+
+            // WebSocketが接続されていない場合は、音声停止のみ実行して終了
             if (!websocket || websocket.readyState !== WebSocket.OPEN) {
-                logMessage("⚠️ WebSocketが接続されていません");
+                logMessage("⚠️ WebSocketが接続されていません（音声は停止しました）");
+                updateStatus("音声を停止しました", "info");
                 return;
             }
 
+            // レスポンスIDがない場合は、音声停止のみ実行して終了
             if (!currentResponseId) {
-                logMessage("⚠️ 進行中のレスポンスがありません");
+                logMessage("⚠️ 進行中のレスポンスがありません（音声は停止しました）");
+                updateStatus("音声を停止しました", "info");
                 return;
             }
 
             logMessage("🛑 レスポンスをキャンセルしています...");
 
+            // レスポンスIDを保存（キャンセル後にnullにリセットされるため）
+            const responseIdToCancel = currentResponseId;
+
             // レスポンスをキャンセル
             sendEvent({
                 type: "response.cancel",
-                response_id: currentResponseId
+                response_id: responseIdToCancel
             });
 
-            // オーディオバッファをクリア
-            sendEvent({
-                type: "output_audio_buffer.clear"
-            });
-
-            // ローカルのオーディオバッファもクリア
-            audioBuffer = new Uint8Array(0);
-            nextPlayTime = 0;
+            // 注意: output_audio_buffer.clearはサポートされていないため削除
+            // 音声の停止はローカルでaudioBufferをクリアすることで処理
 
             updateStatus("応答を停止中...", "info");
+
+            // 注意: currentResponseIdはresponse.cancelledまたはresponse.doneイベントでnullにリセットされる
+            // エラーが発生した場合（response_cancel_not_active）も、エラーハンドラでnullにリセットされる
         }
 
         function stopSession() {
@@ -1301,6 +1599,7 @@
             sendEvent({
                 type: "session.update",
                 session: {
+                    type: "realtime",
                     instructions: newPrompt
                 }
             });
@@ -1311,6 +1610,7 @@
             try {
                 const initialMessage = localStorage.getItem('initialMessage');
                 const systemPrompt = localStorage.getItem('systemPrompt');
+                const interruptionEnabled = localStorage.getItem('interruptionEnabled');
 
                 if (initialMessage !== null) {
                     document.getElementById("initialMessageInput").value = initialMessage;
@@ -1318,6 +1618,10 @@
 
                 if (systemPrompt !== null) {
                     document.getElementById("systemPromptInput").value = systemPrompt;
+                }
+
+                if (interruptionEnabled !== null) {
+                    document.getElementById("interruptionEnabled").checked = interruptionEnabled === 'true';
                 }
             } catch (error) {
                 console.error("localStorageからの読み込みエラー:", error);
@@ -1336,6 +1640,7 @@
             const initialMessageInput = document.getElementById("initialMessageInput");
             const systemPromptInput = document.getElementById("systemPromptInput");
             const voiceThresholdSlider = document.getElementById("voiceThresholdSlider");
+            const interruptionEnabled = document.getElementById("interruptionEnabled");
 
             // 初期メッセージ入力フィールドの変更を監視
             initialMessageInput.addEventListener('input', (e) => {
@@ -1347,10 +1652,35 @@
                 saveInputToLocalStorage('systemPrompt', e.target.value);
             });
 
+            // 割り込み発話チェックボックスの変更を監視
+            if (interruptionEnabled) {
+                interruptionEnabled.addEventListener('change', (e) => {
+                    saveInputToLocalStorage('interruptionEnabled', e.target.checked.toString());
+                });
+            }
+
             // 音声認識しきい値スライダーの変更を監視
             if (voiceThresholdSlider) {
                 voiceThresholdSlider.addEventListener('input', (e) => {
                     updateVoiceThreshold(e.target.value);
+                });
+            }
+
+            // ノイズゲート設定の変更を監視
+            const noiseGateCheckbox = document.getElementById("noiseGateEnabled");
+            const adaptiveNoiseGateCheckbox = document.getElementById("adaptiveNoiseGateEnabled");
+
+            if (noiseGateCheckbox) {
+                noiseGateCheckbox.addEventListener('change', (e) => {
+                    updateNoiseGateSettings();
+                    saveInputToLocalStorage('noiseGateEnabled', e.target.checked.toString());
+                });
+            }
+
+            if (adaptiveNoiseGateCheckbox) {
+                adaptiveNoiseGateCheckbox.addEventListener('change', (e) => {
+                    updateNoiseGateSettings();
+                    saveInputToLocalStorage('adaptiveNoiseGateEnabled', e.target.checked.toString());
                 });
             }
         }
@@ -1382,6 +1712,56 @@
                 }
             } catch (error) {
                 console.error("localStorageからの音声認識しきい値読み込みエラー:", error);
+            }
+        }
+
+        function updateNoiseGateSettings() {
+            const noiseGateCheckbox = document.getElementById("noiseGateEnabled");
+            const adaptiveNoiseGateCheckbox = document.getElementById("adaptiveNoiseGateEnabled");
+
+            if (noiseGateCheckbox) {
+                noiseGateEnabled = noiseGateCheckbox.checked;
+                logMessage(`🔊 ノイズゲート: ${noiseGateEnabled ? "有効" : "無効"}`);
+            }
+
+            if (adaptiveNoiseGateCheckbox) {
+                adaptiveNoiseGateEnabled = adaptiveNoiseGateCheckbox.checked;
+                logMessage(`🎯 適応的ノイズゲート: ${adaptiveNoiseGateEnabled ? "有効" : "無効"}`);
+                // 適応的ノイズゲートを無効にした場合は、サンプルをリセット
+                if (!adaptiveNoiseGateEnabled) {
+                    noiseLevelSamples = [];
+                    backgroundNoiseLevel = 0.01;
+                }
+            }
+
+            // マイクが録音中の場合は、フィルタを再設定する必要がある
+            // （現在の実装では、マイクを再起動する必要があります）
+            if (isRecording) {
+                logMessage("💡 ノイズゲート設定を変更するには、マイクを再起動してください");
+            }
+        }
+
+        function loadNoiseGateSettingsFromLocalStorage() {
+            try {
+                const savedNoiseGate = localStorage.getItem('noiseGateEnabled');
+                if (savedNoiseGate !== null) {
+                    noiseGateEnabled = savedNoiseGate === 'true';
+                    const checkbox = document.getElementById("noiseGateEnabled");
+                    if (checkbox) {
+                        checkbox.checked = noiseGateEnabled;
+                    }
+                }
+
+                const savedAdaptiveNoiseGate = localStorage.getItem('adaptiveNoiseGateEnabled');
+                if (savedAdaptiveNoiseGate !== null) {
+                    adaptiveNoiseGateEnabled = savedAdaptiveNoiseGate === 'true';
+                    const checkbox = document.getElementById("adaptiveNoiseGateEnabled");
+                    if (checkbox) {
+                        checkbox.checked = adaptiveNoiseGateEnabled;
+                    }
+                }
+            } catch (error) {
+                console.error("localStorageからのノイズゲート設定読み込みエラー:", error);
             }
         }
 
